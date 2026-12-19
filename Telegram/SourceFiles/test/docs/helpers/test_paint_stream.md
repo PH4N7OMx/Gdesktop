@@ -12,9 +12,9 @@ A campaign claims what one opaque widget's whole paint costs, for example
 paint timed inside it is not a paint cost. This header records the real owner
 into an in-memory `QPicture` per sample from the overlay, saves each stream
 with format-preserving sidecars and writes a manifest; the shared
-[paint replay recipe](../../../../../.agents/shared/evidence/paint-replay.md)
+[paint replay recipe][paint-replay]
 replays the streams in optimized Qt behind the
-[native execution gate](../../../../../.agents/shared/evidence/native-execution.md)
+[native execution gate][native-execution]
 and judges them. For a picture of what was painted use
 [test_capture](test_capture.md); for frames at chosen animation times use
 [test_animation_clock](test_animation_clock.md).
@@ -206,7 +206,9 @@ under the directory the caller passes, so there is nothing to release in
 
 ## Verification
 
-`python3 .agents/shared/evidence/paint_replay_test.py -v` is the self-test.
+Run `python3 .agents/shared/evidence/paint_replay_test.py -v` in the
+[upstream checkout](https://github.com/telegramdesktop/tdesktop/tree/v7.5.3).
+The replay tools are not bundled with GummyGram.
 Its component class builds the standalone component in Release and Debug Qt,
 records the synthetic opaque owner with the Debug-Qt fixture under cocoa,
 gates and runs the optimized replayer and assesses the result. The owner
@@ -224,9 +226,13 @@ component builds compile it with Telegram's `QT_NO_KEYWORDS`,
 
 ## Related guidance
 
-- [Paint replay recipe](../../../../../.agents/shared/evidence/paint-replay.md):
+[paint-replay]: https://github.com/telegramdesktop/tdesktop/blob/v7.5.3/.agents/shared/evidence/paint-replay.md
+[native-execution]: https://github.com/telegramdesktop/tdesktop/blob/v7.5.3/.agents/shared/evidence/native-execution.md
+[motion-window]: https://github.com/telegramdesktop/tdesktop/blob/v7.5.3/.agents/shared/evidence/motion-window.md
+
+- [Paint replay recipe][paint-replay]:
   component build, gate, replay, assessment, refusals and timing limits.
-- [Motion-window assessment](../../../../../.agents/shared/evidence/motion-window.md):
+- [Motion-window assessment][motion-window]:
   judging rest, pressed and release windows from the same manifest rows.
 - [test_animation_clock](test_animation_clock.md): clocked input whose
   `actionStarted` / `actionFinished` bracket the window's origin actions.

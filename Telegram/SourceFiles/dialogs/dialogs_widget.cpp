@@ -48,6 +48,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/ui/dialogs_top_bar_suggestion_content.h"
 #include "dialogs/dialogs_inner_widget.h"
 #include "dialogs/dialogs_key.h"
+#include "dialogs/dialogs_loading_skeleton.h"
 #include "dialogs/dialogs_quick_action.h"
 #include "dialogs/dialogs_search_from_controllers.h"
 #include "dialogs/dialogs_top_bar_suggestion.h"
@@ -61,7 +62,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_values.h"
 #include "info/info_memento.h"
 #include "inline_bots/bot_attach_web_view.h"
-#include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
@@ -80,13 +80,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/jump_down_button.h"
 #include "ui/controls/swipe_handler.h"
 #include "ui/effects/ripple_animation.h"
-#include "ui/text/text_utilities.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/chat_filters_tabs_strip.h"
 #include "ui/widgets/elastic_scroll.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/shadow.h"
+#include "ui/widgets/tooltip.h"
 #include "ui/wrap/fade_wrap.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
@@ -370,6 +370,19 @@ Widget::Widget(
 	_scroll->widthValue() | rpl::on_next([=](int width) {
 		_innerList->resizeToWidth(width);
 	}, _innerList->lifetime());
+	if (_layout == Layout::Main) {
+		SetupLoadingSkeleton(
+			_scroll,
+			_inner,
+			&session(),
+			rpl::merge(
+				_search->changes() | rpl::filter([=] {
+					return !_search->getLastText().isEmpty();
+				}) | rpl::to_empty,
+				_openedFolderOrForum.value() | rpl::filter([](bool open) {
+					return open;
+				}) | rpl::to_empty));
+	}
 	_scrollToTop->raise();
 	_lockUnlock->toggle(false, anim::type::instant);
 	_addStory->toggle(false, anim::type::instant);
@@ -1798,6 +1811,9 @@ void Widget::setupStories() {
 void Widget::setupAddStory() {
 	const auto button = _addStory->entity();
 	button->setAccessibleName(tr::lng_story_add_button(tr::now));
+	Ui::InstallTooltip(button, [] {
+		return tr::lng_story_add_button(tr::now);
+	});
 	button->setClickedCallback([=] {
 		const auto self = session().user();
 		if (Media::Stories::CanPostStory(self)) {
@@ -2673,11 +2689,12 @@ void Widget::startChatsFilterSlide(
 		QPixmap nowCache,
 		bool slideLeft,
 		crl::time duration) {
-	_chatsFilterSlideCanvas = std::make_unique<Ui::RpWidget>(this);
+	_chatsFilterSlideCanvas = base::make_unique_q<Ui::RpWidget>(
+		_scroll.data());
 	const auto canvas = _chatsFilterSlideCanvas.get();
 	canvas->setAttribute(Qt::WA_TransparentForMouseEvents);
 	canvas->setAttribute(Qt::WA_OpaquePaintEvent);
-	canvas->setGeometry(_scroll->geometry());
+	canvas->setGeometry(_scroll->rect());
 	const auto animation
 		= canvas->lifetime().make_state<Window::SlideAnimation>();
 	animation->setDirection(slideLeft
@@ -2776,6 +2793,10 @@ bool Widget::searchHasFocus() const {
 
 Data::Forum *Widget::openedForum() const {
 	return _openedForum;
+}
+
+void Widget::checkActivation() {
+	_inner->checkActivation();
 }
 
 void Widget::jumpToTop(bool belowPinned) {
@@ -3269,8 +3290,7 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 		}
 		const auto process = currentSearchProcess();
 		const auto i = process->cache.find(query);
-		if (i != process->cache.end()
-			&& _searchQueryExtraFilters == extraFilters) {
+		if (i != process->cache.end() && extraFilters.isDefault()) {
 			_searchQuery = query;
 			_searchQueryFrom = fromPeer;
 			_searchQueryTags = inTags;
@@ -3280,11 +3300,15 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 			_searchQueryFromArchive = fromArchive;
 			_searchQueryExtraFilters = extraFilters;
 			process->nextRate = 0;
+			process->lastId = 0;
+			process->lastPeer = nullptr;
 			process->full = false;
 			process->filteredLoadedCount = 0;
 			process->emptyClientPages = 0;
 			process->oldest.reset();
 			process->oldestMessageIds.clear();
+			_migratedProcess.lastId = 0;
+			_migratedProcess.lastPeer = nullptr;
 			_migratedProcess.full = false;
 			_migratedProcess.filteredLoadedCount = 0;
 			_migratedProcess.emptyClientPages = 0;
@@ -3618,9 +3642,6 @@ void Widget::searchMore() {
 	const auto mtpMinDate = (bounds.minDate > 0)
 		? (bounds.minDate - 1)
 		: 0;
-	const auto hasTextOrFrom = !_searchQuery.isEmpty()
-		|| (_searchQueryFrom != nullptr)
-		|| !_searchQueryTags.empty();
 	const auto requestMigrated = [&] {
 		auto &histories = session().data().histories();
 		const auto type = Data::Histories::RequestType::History;
@@ -3635,7 +3656,6 @@ void Widget::searchMore() {
 			if (!_migratedProcess.oldest.active()) {
 				_migratedProcess.oldest.start(
 					!bounds.empty(),
-					hasTextOrFrom,
 					kSearchPerPage);
 			}
 			if (_migratedProcess.oldest.hasBufferedPage()) {
@@ -3723,7 +3743,6 @@ void Widget::searchMore() {
 				if (!process->oldest.active()) {
 					process->oldest.start(
 						!bounds.empty(),
-						hasTextOrFrom,
 						kSearchPerPage);
 				}
 				if (process->oldest.hasBufferedPage()) {
@@ -3883,7 +3902,7 @@ void Widget::requestMessages(bool fromStart) {
 			MTP_int(mtpMinDate), // min_date
 			MTP_int(bounds.maxDate), // max_date
 			MTP_int(fromStart ? 0 : _searchProcess.nextRate),
-			(fromStart
+			(fromStart || !_searchProcess.lastPeer
 				? MTP_inputPeerEmpty()
 				: _searchProcess.lastPeer->input()),
 			MTP_int(fromStart ? 0 : _searchProcess.lastId),
@@ -4177,7 +4196,8 @@ void Widget::dragEnterEvent(QDragEnterEvent *e) {
 		e->setDropAction(Qt::CopyAction);
 		e->accept();
 		updateDragInScroll(_scroll->geometry().contains(e->pos()));
-	} else if (ComputeMimeDataState(data) != MimeDataState::None) {
+	} else if (Media::Stories::CanDropStoryMedia(session().user(), data)
+		|| ComputeMimeDataState(data) != MimeDataState::None) {
 		e->setDropAction(Qt::CopyAction);
 		e->accept();
 	} else if (data->hasText()
@@ -4233,8 +4253,7 @@ bool Widget::updateStoriesDrag(not_null<QDragMoveEvent*> e) {
 		_stories->dragLeft();
 		return false;
 	}
-	if (!Storage::IsAcceptableStoryDragState(
-			Storage::ComputeMimeDataState(e->mimeData()))) {
+	if (!Media::Stories::CanDropStoryMedia(peer, e->mimeData())) {
 		_stories->dragLeft();
 		return false;
 	}
@@ -4249,8 +4268,7 @@ bool Widget::addStoryDragAccepted(not_null<QDropEvent*> e) const {
 		&& _addStory->geometry().translated(
 			_searchControls->pos()).contains(e->pos())
 		&& Media::Stories::CanPostStory(session().user())
-		&& Storage::IsAcceptableStoryDragState(
-			Storage::ComputeMimeDataState(e->mimeData()));
+		&& Media::Stories::CanDropStoryMedia(session().user(), e->mimeData());
 }
 
 bool Widget::updateAddStoryDrag(not_null<QDragMoveEvent*> e) {
@@ -4342,8 +4360,7 @@ void Widget::dropEvent(QDropEvent *e) {
 			: nullptr;
 		if (peer
 			&& Media::Stories::CanPostStory(peer)
-			&& Storage::IsAcceptableStoryDragState(
-				Storage::ComputeMimeDataState(e->mimeData()))) {
+			&& Media::Stories::CanDropStoryMedia(peer, e->mimeData())) {
 			e->setDropAction(Qt::CopyAction);
 			e->accept();
 			Media::Stories::PostStoryWithMimeData(
@@ -5376,7 +5393,7 @@ void Widget::updateControlsGeometry() {
 			scrollWidth,
 			scrollHeight);
 		if (_chatsFilterSlideCanvas) {
-			_chatsFilterSlideCanvas->setGeometry(_scroll->geometry());
+			_chatsFilterSlideCanvas->setGeometry(_scroll->rect());
 		}
 		if (scrollHeight != wasScrollHeight) {
 			controller()->floatPlayerAreaUpdated();
@@ -5537,7 +5554,7 @@ void Widget::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	Painter p(this);
+	auto p = QPainter(this);
 	QRect r(e->rect());
 	if (r != rect()) {
 		p.setClipRect(r);
@@ -5571,7 +5588,7 @@ void Widget::paintEvent(QPaintEvent *e) {
 		if (top > aboveBottom) {
 			p.fillRect(0, aboveBottom, width(), top - aboveBottom, bg);
 		}
-		p.drawPixmapLeft(0, top, width(), _widthAnimationCache);
+		Ui::DrawPixmapLeft(p, 0, top, width(), _widthAnimationCache);
 		belowTop = top
 			+ (_widthAnimationCache.height() / style::DevicePixelRatio());
 	}

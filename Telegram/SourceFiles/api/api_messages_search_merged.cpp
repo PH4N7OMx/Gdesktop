@@ -16,61 +16,35 @@ MessagesSearchMerged::MessagesSearchMerged(not_null<History*> history)
 	if (const auto migrated = history->migrateFrom()) {
 		_migratedSearch.emplace(migrated);
 	}
-	const auto checkWaitingForTotal = [=] {
-		if (_waitingForTotal) {
-			if (_concatedFound.total >= 0 && _secondaryFirstFound.total >= 0) {
-				_waitingForTotal = false;
-				_concatedFound.total += _secondaryFirstFound.total;
-				if (_isFull && !_secondaryAppended) {
-					_secondaryAppended = true;
-					addFound(_secondaryFirstFound);
-				}
-				_newFounds.fire({});
-			}
-		} else {
-			_newFounds.fire({});
-		}
-	};
-
-	const auto checkFull = [=](const FoundMessages &data) {
-		if (data.total <= int(_concatedFound.messages.size())) {
-			_isFull = true;
-			if (!_secondaryAppended && _secondaryFirstFound.total >= 0) {
-				_secondaryAppended = true;
-				addFound(_secondaryFirstFound);
-			}
-		}
-	};
-
 	const auto handleFound = [=](bool fromMigrated, const FoundMessages &data) {
 		const auto isPrimary = !_migratedSearch
-			|| (_request.extraFilters.isOldestFirst()
-				? fromMigrated
-				: !fromMigrated);
+			|| (_request.extraFilters.isOldestFirst() == fromMigrated);
 		if (isPrimary) {
-			if (data.nextToken == _concatedFound.nextToken) {
-				addFound(data);
-				checkFull(data);
-				_nextFounds.fire({});
-			} else {
-				_concatedFound = data;
-				checkFull(data);
-				checkWaitingForTotal();
+			_primaryTotal = data.total;
+			_concatedFound.nextToken = data.nextToken;
+			addFound(data);
+			_isFull = (int(_concatedFound.messages.size()) >= _primaryTotal);
+			if (_isFull && _secondaryFirstFound.total >= 0) {
+				addFound(_secondaryFirstFound);
+				_secondaryFirstFound.messages.clear();
 			}
+		} else if (_isFull) {
+			_secondaryFirstFound.total = data.total;
+			addFound(data);
 		} else {
-			if (_isFull && _secondaryAppended) {
-				addFound(data);
-			}
-			if (data.nextToken == _secondaryFirstFound.nextToken) {
-				_nextFounds.fire({});
-			} else {
-				_secondaryFirstFound = data;
-				if (_isFull && !_secondaryAppended) {
-					_secondaryAppended = true;
-					addFound(_secondaryFirstFound);
-				}
-				checkWaitingForTotal();
-			}
+			_secondaryFirstFound = data;
+		}
+		if (_primaryTotal < 0
+			|| (_migratedSearch && _secondaryFirstFound.total < 0)) {
+			return;
+		}
+		const auto first = (_concatedFound.total < 0);
+		_concatedFound.total = _primaryTotal
+			+ (_migratedSearch ? _secondaryFirstFound.total : 0);
+		if (first) {
+			_newFounds.fire({});
+		} else {
+			_nextFounds.fire({});
 		}
 	};
 
@@ -89,9 +63,6 @@ MessagesSearchMerged::MessagesSearchMerged(not_null<History*> history)
 
 void MessagesSearchMerged::disableMigrated() {
 	_migratedSearch = std::nullopt;
-	_waitingForTotal = false;
-	_isFull = false;
-	_secondaryAppended = false;
 }
 
 void MessagesSearchMerged::addFound(const FoundMessages &data) {
@@ -109,18 +80,20 @@ const MessagesSearch::Request &MessagesSearchMerged::request() const {
 }
 
 void MessagesSearchMerged::clear() {
+	_apiSearch.cancel();
+	if (_migratedSearch) {
+		_migratedSearch->cancel();
+	}
+	_request = {};
 	_concatedFound = {};
 	_secondaryFirstFound = {};
-	_waitingForTotal = false;
+	_primaryTotal = -1;
 	_isFull = false;
-	_secondaryAppended = false;
 }
 
 void MessagesSearchMerged::search(const Request &search) {
+	clear();
 	_request = search;
-	_isFull = false;
-	_secondaryAppended = false;
-	_waitingForTotal = (_migratedSearch != std::nullopt);
 	if (_migratedSearch) {
 		_migratedSearch->searchMessages(search);
 	}
@@ -128,6 +101,9 @@ void MessagesSearchMerged::search(const Request &search) {
 }
 
 void MessagesSearchMerged::searchMore() {
+	if (_concatedFound.total <= int(_concatedFound.messages.size())) {
+		return;
+	}
 	if (_migratedSearch && _request.extraFilters.isOldestFirst()) {
 		if (_isFull) {
 			_apiSearch.searchMore();

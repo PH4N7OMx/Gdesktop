@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
 #include <compare>
 #include <cstdint>
 #include <utility>
@@ -61,7 +62,10 @@ struct SearchDateBounds {
 		int year,
 		int month,
 		int day) noexcept {
-	if (year < 1970 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) {
+	if (year < 1970 || year > 9999
+		|| month < 1 || month > 12
+		|| day < 1 || day > 31
+		|| !(std::chrono::year(year) / month / day).ok()) {
 		return 0;
 	}
 	return year * 10000 + month * 100 + day;
@@ -74,9 +78,7 @@ struct SearchDateBounds {
 	const auto year = packed / 10000;
 	const auto month = (packed / 100) % 100;
 	const auto day = packed % 100;
-	return (year >= 1970 && year <= 9999)
-		&& (month >= 1 && month <= 12)
-		&& (day >= 1 && day <= 31);
+	return PackSearchDate(year, month, day) == packed;
 }
 
 struct SearchExtraFilters {
@@ -262,7 +264,8 @@ public:
 	static constexpr std::int32_t kSeekPageLimit = 100;
 	static constexpr int kMaxLinearCollectTotal = 2000;
 	static constexpr int kMaxLinearCollectPages = 20;
-	static constexpr int kMaxBinarySteps = 20;
+	// Cover the full 30-bit offset range plus the final boundary probe.
+	static constexpr int kMaxBinarySteps = 31;
 	static constexpr int kMaxForwardWalkPages = 8;
 
 	void reset() {
@@ -271,11 +274,9 @@ public:
 
 	void start(
 			bool hasDateBounds,
-			bool hasTextOrFrom,
 			std::int32_t pageSize = kDefaultPageSize) {
 		reset();
 		_pageSize = std::clamp(pageSize, std::int32_t(1), kSeekPageLimit);
-		_hasTextOrFrom = hasTextOrFrom;
 		if (hasDateBounds) {
 			_phase = Phase::CollectOlder;
 			_cursorId = 0;
@@ -602,21 +603,10 @@ private:
 			const std::vector<std::int64_t> &filteredIds,
 			bool serverExhausted) {
 		if (rawCount == 0) {
-			if (_hasTextOrFrom) {
-				_phase = Phase::FallbackStart;
-				return {
-					.action = OldestSearchAction::FetchMore,
-					.totalCount = _knownTotal,
-					.exhausted = false,
-				};
-			}
-			_phase = Phase::Exhausted;
-			_emittedAny = true;
+			_phase = Phase::FallbackStart;
 			return {
-				.action = OldestSearchAction::EmitPage,
-				.emitIds = {},
-				.totalCount = 0,
-				.exhausted = true,
+				.action = OldestSearchAction::FetchMore,
+				.totalCount = _knownTotal,
 			};
 		}
 		if (serverExhausted) {
@@ -959,7 +949,6 @@ private:
 
 	Phase _phase = Phase::Idle;
 	std::int32_t _pageSize = kDefaultPageSize;
-	bool _hasTextOrFrom = false;
 	bool _reachedNewest = false;
 	bool _emittedAny = false;
 	int _knownTotal = 0;

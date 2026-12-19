@@ -19,12 +19,12 @@ test("embedded source stays within native compiler string limits", () => {
   assert.ok(Buffer.byteLength(bootstrap) < 65535);
 });
 
-function environment() {
+function environment(settings = {}) {
   const frames = [];
   const context = vm.createContext({});
   const factory = vm.runInContext(bootstrap, context, { timeout: 1000 });
   const runtime = factory(text => frames.push(JSON.parse(text)));
-  runtime.initialize(JSON.stringify({ ...identity, type: "init", package: pkg, settings: {} }));
+  runtime.initialize(JSON.stringify({ ...identity, type: "init", package: pkg, settings }));
   const activate = source => runtime.activate(vm.runInContext(`(${source})`, context));
   const dispatch = frame => runtime.dispatch(JSON.stringify({ ...identity, ...frame }));
   return { runtime, frames, context, activate, dispatch };
@@ -191,14 +191,50 @@ test("stop cancels pending activation and awaits cleanup without sending new act
   assert.equal(active.frames.filter(frame => frame.type === "request").length, 0);
 });
 
-test("the packaged hello example activates through the embedded bootstrap", async () => {
-  const entry = new URL("../examples/hello/index.ts", import.meta.url);
+async function activateExample(name, settings) {
+  const entry = new URL(`../examples/${name}/index.ts`, import.meta.url);
   const bundled = await build({ entryPoints: [fileURLToPath(entry)],
     bundle: true, write: false, format: "iife", globalName: "entry", platform: "neutral", target: "es2020" });
-  const env = environment();
+  const env = environment(settings);
   const activate = vm.runInContext(`(() => { ${bundled.outputFiles[0].text}; return entry.default; })()`, env.context);
   env.runtime.activate(activate);
   await flush();
+  return env;
+}
+
+test("the packaged hello example activates through the embedded bootstrap", async () => {
+  const env = await activateExample("hello");
   assert.equal(env.runtime.state(), "ready");
   assert.equal(env.frames.find(frame => frame.type === "log").message, "JellyPlugins v2 activated");
+});
+
+test("counter uses the configured interval and reports only persisted increments", async () => {
+  const env = await activateExample("counter", { seconds: 120 });
+  assert.deepEqual(env.frames[0].params, { id: "counter", seconds: 120, first: "immediate" });
+  env.dispatch({ type: "result", requestId: 1, value: true });
+  await flush();
+  for (const eventId of [1, 2]) {
+    env.dispatch({ type: "event", eventId, event: "schedule", scheduleId: "counter" });
+    await flush();
+    const read = env.frames.at(-1);
+    assert.equal(read.method, "storage.get");
+    env.dispatch({ type: "result", requestId: read.requestId, value: eventId === 1 ? null : 1 });
+    await flush();
+    const write = env.frames.at(-1);
+    assert.equal(write.method, "storage.set");
+    assert.deepEqual(write.params, { key: "runs", value: eventId });
+    env.dispatch({ type: "result", requestId: write.requestId, ...(eventId === 1
+      ? { value: true }
+      : { error: { code: "STORAGE_WRITE_FAILED", message: "Write failed", stage: "client" } }) });
+    await flush();
+    assert.equal(env.frames.at(-1).type, "eventDone");
+  }
+  assert.deepEqual(env.frames.filter(frame => frame.type === "log").map(frame => frame.message),
+    ["Completed runs: 1", "Write failed"]);
+});
+
+test("counter rejects invalid settings before registering a schedule", async () => {
+  const env = await activateExample("counter", { seconds: 1 });
+  assert.equal(env.runtime.state(), "failed");
+  assert.ok(!env.frames.some(frame => frame.type === "request"));
 });

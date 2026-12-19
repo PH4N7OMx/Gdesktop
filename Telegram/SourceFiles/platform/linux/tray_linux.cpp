@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/sandbox.h"
 #include "core/version.h"
+#include "jel/ui/jel_logo.h"
 #include "platform/platform_specific.h"
 #include "tray.h"
 #include "ui/ui_utility.h"
@@ -53,6 +54,7 @@ private:
 	struct State {
 		QIcon systemIcon;
 		QString iconThemeName;
+		QString appIcon;
 		bool monochrome = false;
 		int32 counter = 0;
 		bool muted = false;
@@ -81,6 +83,7 @@ IconGraphic::~IconGraphic() = default;
 
 QIcon IconGraphic::systemIcon() const {
 	if (_new.iconThemeName == _current.iconThemeName
+		&& _new.appIcon == _current.appIcon
 		&& _new.monochrome == _current.monochrome
 		&& (_new.counter > 0) == (_current.counter > 0)
 		&& _new.muted == _current.muted) {
@@ -89,7 +92,7 @@ QIcon IconGraphic::systemIcon() const {
 
 	const auto candidates = {
 		_new.monochrome ? PanelIconName(_new.counter, _new.muted) : QString(),
-		ApplicationIconName(),
+		(_new.appIcon == JelAssets::ALT_ICON) ? QString() : ApplicationIconName(),
 	};
 
 	for (const auto &candidate : candidates) {
@@ -123,6 +126,7 @@ QSize IconGraphic::dprSize(const QImage &image) const {
 
 void IconGraphic::updateState() {
 	_new.iconThemeName = QIcon::themeName();
+	_new.appIcon = JelAssets::currentAppLogoName();
 	_new.monochrome = Core::App().settings().trayIconMonochrome();
 	_new.counter = Core::App().unreadBadge();
 	_new.muted = Core::App().unreadBadgeMuted();
@@ -131,6 +135,7 @@ void IconGraphic::updateState() {
 
 bool IconGraphic::isRefreshNeeded() const {
 	return _trayIcon.isNull()
+		|| _new.appIcon != _current.appIcon
 		|| _new.iconThemeName != _current.iconThemeName
 		|| _new.systemIcon.name() != _current.systemIcon.name()
 		|| (isCounterNeeded(_new)
@@ -160,6 +165,7 @@ QIcon IconGraphic::trayIcon() {
 		const auto desiredSize = QSize(iconSize, iconSize);
 
 		if (currentImageBack.isNull()
+			|| _new.appIcon != _current.appIcon
 			|| _new.iconThemeName != _current.iconThemeName
 			|| _new.systemIcon.name() != _current.systemIcon.name()) {
 			currentImageBack = {};
@@ -193,7 +199,7 @@ QIcon IconGraphic::trayIcon() {
 			}
 
 			if (currentImageBack.isNull()) {
-				currentImageBack = Window::Logo();
+				currentImageBack = JelAssets::currentAppLogoForSize(iconSize);
 			}
 
 			if (dprSize(currentImageBack) != desiredSize) {

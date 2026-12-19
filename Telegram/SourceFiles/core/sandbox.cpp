@@ -10,9 +10,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_info.h"
 #include "base/platform/base_platform_process.h"
 #include "platform/platform_specific.h"
-#include "mainwidget.h"
-#include "mainwindow.h"
-#include "storage/localstorage.h"
 #include "tgw/tgw_runtime.h"
 #include "window/notifications_manager.h"
 #include "window/window_controller.h"
@@ -24,15 +21,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/local_url_handlers.h"
 #include "core/update_checker.h"
 #include "core/deadlock_detector.h"
-#include "base/timer.h"
-#include "base/concurrent_timer.h"
+#include "jel/jel_settings.h"
 #include "base/invoke_queued.h"
 #include "base/options.h"
-#include "base/qthelp_url.h"
-#include "base/qthelp_regex.h"
-#include "ui/ui_utility.h"
 #include "ui/window_palette.h"
-#include "ui/effects/animations.h"
 #include "ui/style/style_core_palette.h"
 
 #ifdef Q_OS_MACOS
@@ -401,7 +393,7 @@ void Sandbox::socketConnected() {
 	if (cQuit()) {
 		commands += u"CMD:quit;"_q;
 	} else if (cRefStartUrls().isEmpty()) {
-		commands += u"CMD:show;"_q;
+		commands += cGhost() ? u"CMD:show-ghost;"_q : u"CMD:show;"_q;
 	}
 
 	DEBUG_LOG(("Sandbox Info: writing commands %1").arg(commands));
@@ -897,9 +889,14 @@ void Sandbox::closeApplication() {
 
 uint64 Sandbox::execExternal(const QString &cmd) {
 	DEBUG_LOG(("Sandbox Info: executing external command '%1'").arg(cmd));
-	if (cmd == "show") {
+	if (cmd == "show" || cmd == "show-ghost") {
 		if (Core::IsAppLaunched() && Core::App().activePrimaryWindow()) {
 			const auto window = Core::App().activePrimaryWindow();
+			if (cmd == "show-ghost") {
+				if (const auto session = window->maybeSession()) {
+					JelSettings::ghost(session).setGhostModeEnabled(true);
+				}
+			}
 			window->activate();
 			return Platform::ActivationWindowId(window->widget());
 		} else if (const auto window = PreLaunchWindow::instance()) {

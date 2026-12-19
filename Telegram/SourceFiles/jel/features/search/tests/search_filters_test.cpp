@@ -15,6 +15,11 @@ static void TestDatePacking() {
 	assert(!IsValidPackedSearchDate(20261301));
 	assert(!IsValidPackedSearchDate(20260010));
 	assert(!IsValidPackedSearchDate(20260432));
+	assert(!IsValidPackedSearchDate(20260431));
+	assert(!IsValidPackedSearchDate(20260229));
+	assert(IsValidPackedSearchDate(20240229));
+	assert(PackSearchDate(2100, 2, 29) == 0);
+	assert(PackSearchDate(2000, 2, 29) == 20000229);
 	assert(PackSearchDate(1969, 12, 31) == 0);
 	assert(PackSearchDate(2026, 13, 1) == 0);
 }
@@ -274,12 +279,11 @@ static std::vector<std::int64_t> RunOldestPlanner(
 		const std::vector<std::int64_t> &allAsc,
 		MockServerMode mode,
 		bool hasDateBounds,
-		bool hasTextOrFrom,
 		int *rpcCountOut = nullptr,
 		int maxPagesToCollect = 1000,
 		bool onlyEveryFifth = false) {
 	OldestSearchState state;
-	state.start(hasDateBounds, hasTextOrFrom, 50);
+	state.start(hasDateBounds, 50);
 	auto emitted = std::vector<std::int64_t>();
 	auto rpcs = 0;
 	auto pages = 0;
@@ -320,12 +324,31 @@ static std::vector<std::int64_t> RunOldestPlanner(
 }
 
 static void TestOldestSearchPlanner() {
+	{
+		const auto ids = std::vector<std::int64_t>{ 5, 10, 15 };
+		const auto got = RunOldestPlanner(
+			ids,
+			MockServerMode::EmptyOnNegativeAddOffset,
+			false);
+		assert(got == ids);
+	}
+	{
+		auto ids = std::vector<std::int64_t>();
+		for (auto i = 0; i != 3500; ++i) {
+			ids.push_back(1000000000 + i);
+		}
+		const auto got = RunOldestPlanner(
+			ids,
+			MockServerMode::IgnoreNegativeAddOffset,
+			false);
+		assert(got == ids);
+	}
 	// 1. Small chat (20 messages) completes in 1 RPC.
 	{
 		auto ids = std::vector<std::int64_t>();
 		for (int i = 1; i <= 20; ++i) ids.push_back(i * 10);
 		auto rpcs = 0;
-		const auto got = RunOldestPlanner(ids, MockServerMode::ProperReverse, false, true, &rpcs);
+		const auto got = RunOldestPlanner(ids, MockServerMode::ProperReverse, false, &rpcs);
 		assert(got == ids);
 		assert(rpcs == 1);
 	}
@@ -335,7 +358,7 @@ static void TestOldestSearchPlanner() {
 		auto ids = std::vector<std::int64_t>();
 		for (int i = 1; i <= 180; ++i) ids.push_back(i * 3);
 		auto rpcs = 0;
-		const auto got = RunOldestPlanner(ids, MockServerMode::ProperReverse, false, false, &rpcs);
+		const auto got = RunOldestPlanner(ids, MockServerMode::ProperReverse, false, &rpcs);
 		assert(got == ids);
 		assert(rpcs <= 6);
 	}
@@ -344,7 +367,7 @@ static void TestOldestSearchPlanner() {
 	{
 		auto ids = std::vector<std::int64_t>();
 		for (int i = 1; i <= 350; ++i) ids.push_back(i * 7);
-		const auto got = RunOldestPlanner(ids, MockServerMode::IgnoreNegativeAddOffset, false, true);
+		const auto got = RunOldestPlanner(ids, MockServerMode::IgnoreNegativeAddOffset, false);
 		assert(got == ids);
 	}
 
@@ -352,7 +375,7 @@ static void TestOldestSearchPlanner() {
 	{
 		auto ids = std::vector<std::int64_t>();
 		for (int i = 1; i <= 500; ++i) ids.push_back(i * 5);
-		const auto got = RunOldestPlanner(ids, MockServerMode::CappedReverseMiddle, false, true);
+		const auto got = RunOldestPlanner(ids, MockServerMode::CappedReverseMiddle, false);
 		assert(got == ids);
 	}
 
@@ -360,7 +383,7 @@ static void TestOldestSearchPlanner() {
 	{
 		auto ids = std::vector<std::int64_t>();
 		for (int i = 1; i <= 120; ++i) ids.push_back(i * 11);
-		const auto got = RunOldestPlanner(ids, MockServerMode::EmptyOnNegativeAddOffset, false, true);
+		const auto got = RunOldestPlanner(ids, MockServerMode::EmptyOnNegativeAddOffset, false);
 		assert(got == ids);
 	}
 
@@ -368,7 +391,7 @@ static void TestOldestSearchPlanner() {
 	{
 		auto ids = std::vector<std::int64_t>();
 		for (int i = 1; i <= 140; ++i) ids.push_back(1000 + i * 2);
-		const auto got = RunOldestPlanner(ids, MockServerMode::EmptyOnNegativeAddOffset, true, true);
+		const auto got = RunOldestPlanner(ids, MockServerMode::EmptyOnNegativeAddOffset, true);
 		assert(got == ids);
 	}
 
@@ -384,7 +407,6 @@ static void TestOldestSearchPlanner() {
 			ids,
 			MockServerMode::IgnoreNegativeAddOffset,
 			false,
-			true,
 			&page1Rpcs,
 			/*maxPagesToCollect=*/1);
 		assert(!firstPage.empty() && firstPage.size() <= 50);
@@ -399,7 +421,6 @@ static void TestOldestSearchPlanner() {
 			ids,
 			MockServerMode::IgnoreNegativeAddOffset,
 			false,
-			true,
 			nullptr,
 			/*maxPagesToCollect=*/15);
 		assert(manyPages.size() >= 500);
@@ -422,7 +443,6 @@ static void TestOldestSearchPlanner() {
 			ids,
 			MockServerMode::IgnoreNegativeAddOffset,
 			false,
-			true,
 			nullptr,
 			1000,
 			/*onlyEveryFifth=*/true);

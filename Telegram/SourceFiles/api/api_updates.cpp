@@ -7,9 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_updates.h"
 
+#include "api/api_ai_compose_styles.h"
 #include "api/api_authorizations.h"
 #include "api/api_chat_participants.h"
 #include "api/api_global_privacy.h"
+#include "api/api_news_feed.h"
+#include "api/api_news_settings.h"
 #include "api/api_ringtones.h"
 #include "api/api_text_entities.h"
 #include "api/api_transcribes.h"
@@ -271,6 +274,12 @@ Updates::Updates(not_null<Main::Session*> session)
 , _failDifferenceTimer([=] { getDifferenceAfterFail(); })
 , _idleFinishTimer([=] { checkIdleFinish(); }) {
 	_ptsWaiter.setRequesting(true);
+
+	JelSettings::sendOnlinePacketsValue(
+		_session
+	) | rpl::skip(1) | rpl::on_next([=] {
+		updateOnline();
+	}, _lifetime);
 
 	session->account().mtpUpdates(
 	) | rpl::on_next([=](const MTPUpdates &updates) {
@@ -1089,15 +1098,14 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	// GummyGram sendOnlinePackets
 	const auto &ghost = JelSettings::ghost(_session);
 	const auto& config = _session->serverConfig();
-	bool isOnlineOrig = Core::App().hasActiveWindow(&session());
-	bool isOnline = ghost.sendOnlinePackets() && isOnlineOrig;
+	auto active = Core::App().hasActiveWindow(&session());
 
 	int updateIn = config.onlineUpdatePeriod;
 	Assert(updateIn >= 0);
-	if (isOnline) {
+	if (active) {
 		const auto idle = crl::now() - lastNonIdleTime;
 		if (idle >= config.offlineIdleTimeout) {
-			isOnline = false;
+			active = false;
 			if (!isIdle()) {
 				_isIdle = true;
 				_idleFinishTimer.callOnce(900);
@@ -1109,13 +1117,15 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 			Assert(updateIn >= 0);
 		}
 	}
-	auto ms = crl::now();
+	const auto isOnline = active && ghost.sendOnlinePackets();
+	const auto wentIdle = std::exchange(_wasActive, active) && !active;
+	const auto ms = crl::now();
 	if (isOnline != _lastWasOnline
 		|| (isOnline && _lastSetOnline + config.onlineUpdatePeriod <= ms)
 		|| (isOnline && gotOtherOffline)) {
 		api().request(base::take(_onlineRequest)).cancel();
 
-		_lastWasOnline = isOnlineOrig;
+		_lastWasOnline = isOnline;
 		_lastSetOnline = ms;
 		if (!Core::Quitting()) {
 			_onlineRequest = api().request(MTPaccount_UpdateStatus(
@@ -1138,17 +1148,15 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 		session().changes().peerUpdated(
 			self,
 			Data::PeerUpdate::Flag::OnlineStatus);
-		if (!isOnlineOrig) { // Went offline, so we need to save message draft to the cloud.
-			api().saveCurrentDraftToCloud();
-			session().data().maybeStopWatchForOffline(self);
-		}
-
-		_lastSetOnline = ms;
 	} else if (isOnline) {
 		updateIn = std::min(
 			updateIn,
 			int(_lastSetOnline + config.onlineUpdatePeriod - ms));
 		Assert(updateIn >= 0);
+	}
+	if (wentIdle) {
+		api().saveCurrentDraftToCloud();
+		session().data().maybeStopWatchForOffline(session().user());
 	}
 	_onlineTimer.callOnce(updateIn);
 }
@@ -1990,6 +1998,15 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		}
 	} break;
 
+	case mtpc_updateReadFeed: {
+		session().api().newsReadMark().apply(update.c_updateReadFeed());
+	} break;
+
+	case mtpc_updateForYouSettings: {
+		session().api().newsSettings().apply(
+			update.c_updateForYouSettings().vsettings());
+	} break;
+
 	case mtpc_updateDialogUnreadMark: {
 		const auto &data = update.c_updateDialogUnreadMark();
 		data.vpeer().match(
@@ -2440,6 +2457,19 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		}
 	} break;
 
+	case mtpc_updateBotProfileWidget: {
+		const auto &d = update.c_updateBotProfileWidget();
+		if (const auto bot = session().data().userLoaded(d.vbot_id())) {
+			bot->setBotProfileWidget(
+				Data::ParseBotProfileWidget(d.vwidget()));
+		}
+	} break;
+
+	case mtpc_updateBotProfileWidgetData: {
+		const auto &d = update.c_updateBotProfileWidgetData();
+		Tgw::ApplyStateUpdate(_session, d);
+	} break;
+
 	case mtpc_updatePendingJoinRequests: {
 		const auto &d = update.c_updatePendingJoinRequests();
 		if (const auto peer = session().data().peerLoaded(peerFromMTP(d.vpeer()))) {
@@ -2689,6 +2719,8 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 				if (!channel->amCreator()) {
 					session().api().chatParticipants().requestSelf(channel);
 				}
+			} else if (channel->isBroadcast() && !channel->isForbidden()) {
+				session().api().chatParticipants().requestSelf(channel);
 			}
 		}
 	} break;
@@ -2991,7 +3023,8 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 	} break;
 
 	case mtpc_updateReadFeaturedEmojiStickers: {
-		// We don't track read status of them for now.
+		session().data().stickers().setLastFeaturedEmojiUpdate(0);
+		session().api().updateCustomEmoji();
 	} break;
 
 	case mtpc_updateUserEmojiStatus: {
@@ -3027,6 +3060,11 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		const auto monoforumPeerId = data.vsaved_peer_id()
 			? peerFromMTP(*data.vsaved_peer_id())
 			: PeerId();
+		if (!data.vtop_msg_id() && !data.vsaved_peer_id()) {
+			session().api().aiComposeStyles().apply(
+				session().data().peer(peerId),
+				&data.vdraft());
+		}
 		data.vdraft().match([&](const MTPDdraftMessage &data) {
 			Data::ApplyPeerCloudDraft(
 				&session(),

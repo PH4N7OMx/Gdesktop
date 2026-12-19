@@ -71,9 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_layers.h"
 
-#ifndef TDESKTOP_DISABLE_SPELLCHECK
 #include "chat_helpers/spellchecker_common.h"
-#endif // TDESKTOP_DISABLE_SPELLCHECK
 
 // GummyGram includes
 #include "jel/jel_settings.h"
@@ -312,9 +310,7 @@ Session::Session(
 		DEBUG_LOG(("Init: Account stored data load finished."));
 	} }).dispatch();
 
-#ifndef TDESKTOP_DISABLE_SPELLCHECK
 	Spellchecker::Start(this);
-#endif // TDESKTOP_DISABLE_SPELLCHECK
 
 	_api->requestNotifySettings(MTP_inputNotifyUsers());
 	_api->requestNotifySettings(MTP_inputNotifyChats());

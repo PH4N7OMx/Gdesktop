@@ -11,12 +11,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/click_handler_types.h"
 #include "core/credits_amount.h"
 #include "core/file_utilities.h"
+#include "core/version.h"
 #include "iv/markdown/iv_markdown_article.h"
 #include "iv/markdown/iv_markdown_parse.h"
 #include "iv/markdown/iv_markdown_view.h"
 #include "iv/iv_delegate_impl.h"
 #include "iv/iv_search_controller.h"
 #include "iv/iv_zoom_controls.h"
+#include "jel/jel_settings.h"
 #include "lang/lang_keys.h"
 #include "logs.h"
 #include "styles/palette.h"
@@ -597,6 +599,12 @@ void Controller::minimize() {
 	}
 }
 
+void Controller::clearBeforeDestroy() {
+	_layerManager->hideAll(anim::type::instant);
+	_history.clear();
+	ClearMarkdownPreviewWidget(_preview.get());
+}
+
 void Controller::close() {
 	_events.fire({ Event::Type::Close });
 }
@@ -881,8 +889,11 @@ void Controller::updateHistoryButtons() {
 
 void Controller::refreshTitle() {
 	if (_window) {
-		_window->setTitle(_title);
-		_window->setWindowTitle(_title);
+		const auto title = JelSettings::getInstance().streamerMode()
+			? AppName.utf16()
+			: _title;
+		_window->setTitle(title);
+		_window->setWindowTitle(title);
 	}
 	if (_subtitle) {
 		_subtitle->setText(subtitleText());
@@ -1227,8 +1238,8 @@ void Controller::createWindow() {
 		updateTitleGeometry(width);
 		updateZoomDropdownGeometry();
 	}, _subtitle->lifetime());
-	window->setTitle(_title);
-	window->setWindowTitle(_title);
+	JelSettings::getInstance().streamerModeValue(
+	) | rpl::on_next([=] { refreshTitle(); }, _subtitle->lifetime());
 	window->setGeometry(_delegate->ivGeometry(window));
 	window->setMinimumSize({ st::ivWidthMin, st::ivHeightMin });
 	window->geometryValue(

@@ -47,9 +47,8 @@ private:
 	FoundMessages _secondaryFirstFound;
 	FoundMessages _concatedFound;
 
-	bool _waitingForTotal = false;
+	int _primaryTotal = -1;
 	bool _isFull = false;
-	bool _secondaryAppended = false;
 
 	rpl::event_stream<> _newFounds;
 	rpl::event_stream<> _nextFounds;

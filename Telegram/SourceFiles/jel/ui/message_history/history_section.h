@@ -35,7 +35,7 @@ public:
 		QWidget *parent,
 		not_null<Window::SessionController*> controller,
 		not_null<PeerData*> peer,
-		HistoryItem *item,
+		MsgId messageId,
 		ID topicId);
 
 	not_null<PeerData*> channel() const;
@@ -78,7 +78,7 @@ private:
 	QPointer<InnerWidget> _inner;
 	object_ptr<FixedBar> _fixedBar;
 	object_ptr<Ui::PlainShadow> _fixedBarShadow;
-	HistoryItem *_item;
+	MsgId _messageId;
 	ID _topicId;
 
 };
@@ -88,9 +88,9 @@ class SectionMemento : public Window::SectionMemento
 public:
 	using Element = HistoryView::Element;
 
-	SectionMemento(not_null<PeerData*> peer, HistoryItem *item, ID topicId)
+	SectionMemento(not_null<PeerData*> peer, MsgId messageId, ID topicId)
 		: _peer(peer),
-		  _item(item),
+		  _messageId(messageId),
 		  _topicId(topicId) {
 	}
 
@@ -102,6 +102,10 @@ public:
 
 	not_null<PeerData*> getPeer() const {
 		return _peer;
+	}
+
+	[[nodiscard]] bool matches(MsgId messageId, ID topicId) const {
+		return _messageId == messageId && _topicId == topicId;
 	}
 
 	void setScrollTop(int scrollTop) {
@@ -149,7 +153,7 @@ public:
 
 private:
 	not_null<PeerData*> _peer;
-	HistoryItem *_item;
+	MsgId _messageId;
 	ID _topicId;
 	int _scrollTop = 0;
 	std::vector<OwnedItem> _items;

@@ -149,10 +149,7 @@ bool DarkTasbarValueValid/* = false*/;
 		}
 		return scaled.emplace(
 			args.size,
-			(smallIcon
-				? Window::LogoNoMargin()
-				: Window::Logo()
-			).scaledToWidth(args.size, Qt::SmoothTransformation)
+			JelAssets::currentAppLogoForSize(args.size.value())
 		).first->second;
 	}();
 	if ((!monochrome || !darkMode) && supportMode) {

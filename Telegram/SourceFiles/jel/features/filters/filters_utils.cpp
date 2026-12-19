@@ -582,6 +582,9 @@ int typeOfMessage(const HistoryItem *item) {
 				return 23; // TYPE_STORY
 			}
 			if (const auto document = media->document()) {
+				if (const auto sticker = document->sticker()) {
+					return sticker->isAnimated() ? 15 : 13;
+				}
 				if (document->round()) {
 					return 5; // TYPE_ROUND_VIDEO
 				}
@@ -596,12 +599,6 @@ int typeOfMessage(const HistoryItem *item) {
 				}
 				if (document->isAnimation()) {
 					return 8; // TYPE_GIF
-				}
-				if (document->sticker()) {
-					if (document->isAnimation()) {
-						return 15; // TYPE_ANIMATED_STICKER
-					}
-					return 13; // TYPE_STICKER
 				}
 				return 9; // TYPE_FILE
 			}
@@ -672,7 +669,10 @@ int typeOfMessage(const HistoryItem *item) {
 }
 
 QString extractSingle(const not_null<HistoryItem*> item) {
-	const auto original = item->originalText();
+	const auto media = item->media();
+	const auto original = (media && (media->poll() || media->todolist()))
+		? media->clipboardText().rich
+		: item->originalText();
 	QString text(original.text);
 	if (!original.entities.empty()) {
 		for (const auto &entity : original.entities) {

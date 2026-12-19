@@ -4,6 +4,18 @@
 caches. Finished dependency builds are saved before application compilation,
 so a later compiler or packaging error does not discard them.
 
+## Publishing a stable release
+
+Add `docs/releases/<AppVersionStr>.md` for the stable version in
+`Telegram/build/version`. Push dependencies first, then push the client to
+`PH4N7OMx/Gdesktop` on `dev`. Only a successful three-platform push build
+at the current branch tip can publish. Manual builds only produce artifacts.
+
+The reusable `publish-release.yml` downloads the calling run's packages,
+checks the archive contents and publishes them with `SHA256SUMS.txt` under
+`v<AppVersionStr>` at the exact build SHA. An existing tag, missing notes or
+a beta/alpha version skips publication. Do not pre-create the tag or release.
+
 ## Dependencies
 
 - Linux saves the exported Docker layer cache immediately after building the

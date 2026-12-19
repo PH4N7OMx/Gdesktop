@@ -43,13 +43,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_integration.h"
 #include "history/history.h"
 #include "apiwrap.h"
+#include "api/api_feed_events.h"
+#include "api/api_news_interests.h"
+#include "api/api_read_metrics.h"
 #include "api/api_stories.h"
 #include "api/api_updates.h"
 #include "calls/calls_instance.h"
 #include "countries/countries_manager.h"
 #include "iv/iv_delegate_impl.h"
 #include "iv/iv_instance.h"
-#include "iv/iv_data.h"
 #include "iv/editor/iv_editor_session.h"
 #include "iv/editor/iv_editor_window.h"
 #include "lang/lang_translator.h"
@@ -69,6 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_dc_options.h"
 #include "mtproto/mtproto_config.h"
 #include "mtproto/web_proxy/web_proxy_transport.h"
+#include "speech/speech_catalog.h"
 #include "media/audio/media_audio_track.h"
 #include "media/player/media_player_instance.h"
 #include "media/player/media_player_float.h"
@@ -102,7 +105,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/abstract_box.h"
 #include "boxes/keys_legend.h"
 #include "base/qthelp_regex.h"
-#include "base/qthelp_url.h"
 #include "boxes/premium_limits_box.h"
 #include "ui/accessible/ui_accessible_factory.h"
 #include "ui/boxes/confirm_box.h"
@@ -193,6 +195,7 @@ Application::Application()
 , _langpack(std::make_unique<Lang::Instance>())
 , _langCloudManager(std::make_unique<Lang::CloudManager>(langpack()))
 , _emojiKeywords(std::make_unique<ChatHelpers::EmojiKeywords>())
+, _speechCatalog(std::make_unique<Speech::Catalog>())
 , _tray(std::make_unique<Tray>())
 , _setupEmailLock(false)
 , _autoLockTimer([=] { checkAutoLock(); }) {
@@ -202,11 +205,8 @@ Application::Application()
 	_platformIntegration->init();
 
 	passcodeLockChanges(
-	) | rpl::on_next([=](bool locked) {
+	) | rpl::on_next([=] {
 		_shouldLockAt = 0;
-		if (locked) {
-			closeAdditionalWindows();
-		}
 	}, _lifetime);
 
 	passcodeLockChanges(
@@ -325,6 +325,13 @@ void Application::run() {
 	_notifications = std::make_unique<Window::Notifications::System>();
 
 	startLocalStorage();
+	JelSettings::load();
+	JelSettings::getInstance().streamerModeValue(
+	) | rpl::on_next([=](bool enabled) {
+		JelFeatures::StreamerMode::apply(enabled);
+		_notifications->updateAll();
+		updateWindowTitles();
+	}, _lifetime);
 
 	style::SetCustomFont(settings().customFontFamily());
 	style::internal::StartFonts();
@@ -413,6 +420,14 @@ void Application::run() {
 	setLastActiveWindow(_windows.front().second.get());
 	_windowInSettings = _lastActivePrimaryWindow = _lastActiveWindow;
 
+	if (cGhost()) {
+		_domain->activeChanges(
+		) | rpl::take(1) | rpl::on_next([](not_null<Main::Account*> account) {
+			if (const auto session = account->maybeSession()) {
+				JelSettings::ghost(session).setGhostModeEnabled(true);
+			}
+		}, _lifetime);
+	}
 	_domain->activeChanges(
 	) | rpl::on_next([=](not_null<Main::Account*> account) {
 		showAccount(account);
@@ -483,7 +498,7 @@ void Application::run() {
 
 	_openInMediaViewRequests.events(
 	) | rpl::on_next([=](Media::View::OpenRequest &&request) {
-		if (_mediaView) {
+		if (_mediaView && !passcodeLocked()) {
 			_mediaView->show(std::move(request));
 		}
 	}, _lifetime);
@@ -745,8 +760,29 @@ bool Application::hideMediaView() {
 	return false;
 }
 
+Media::View::ShownMediaState Application::mediaViewShown() const {
+	return _mediaView
+		? _mediaView->shownMedia()
+		: Media::View::ShownMediaState();
+}
+
+auto Application::mediaViewShownChanges() const
+-> rpl::producer<Media::View::ShownMediaState> {
+	if (!_mediaView) {
+		return rpl::never<Media::View::ShownMediaState>();
+	}
+	return _mediaView->shownMediaChanges();
+}
+
 bool Application::eventFilter(QObject *object, QEvent *e) {
 	switch (e->type()) {
+	case QEvent::Show:
+	case QEvent::WinIdChange: {
+		if (const auto widget = qobject_cast<QWidget*>(object);
+			widget && widget->isWindow() && widget->internalWinId()) {
+			JelFeatures::StreamerMode::refreshWindow(widget);
+		}
+	} break;
 	case QEvent::KeyPress: {
 		updateNonIdle();
 		_inAppKeyPressed.fire({});
@@ -1377,7 +1413,7 @@ bool Application::openLocalUrl(const QString &url, QVariant context) {
 			: _lastActivePrimaryWindow
 			? _lastActivePrimaryWindow->sessionController()
 			: nullptr;
-		if (TryRouterForLocalUrl(controller, command)) {
+		if (TryRouterForLocalUrl(controller, command, context)) {
 			return true;
 		}
 	}
@@ -1447,6 +1483,8 @@ void Application::updateWindowTitles() {
 
 void Application::lockByPasscode() {
 	_passcodeLock = true;
+	// After the lock observers: closing windows may run queued callbacks.
+	closeAdditionalWindows();
 	enumerateWindows([&](not_null<Window::Controller*> w) {
 		w->setupPasscodeLock();
 	});
@@ -1732,12 +1770,13 @@ Window::Controller *Application::activeWindow() const {
 }
 
 bool Application::closeNonLastAsync(not_null<Window::Controller*> window) {
+	const auto news = (window->id().type == Window::SeparateType::News);
 	const auto hasOther = [&] {
 		for (const auto &[id, controller] : _windows) {
 			if (id.primary()
 				&& !_closingAsyncWindows.contains(controller.get())
 				&& controller.get() != window
-				&& controller->maybeSession()) {
+				&& (news || controller->maybeSession())) {
 				return true;
 			}
 		}
@@ -2135,6 +2174,15 @@ bool Application::readyToQuit() {
 					prevented = true;
 				}
 				if (session->api().isQuitPrevent()) {
+					prevented = true;
+				}
+				if (session->api().newsInterests().isQuitPrevent()) {
+					prevented = true;
+				}
+				if (session->api().readMetrics().isQuitPrevent()) {
+					prevented = true;
+				}
+				if (session->api().feedEvents().isQuitPrevent()) {
 					prevented = true;
 				}
 				if (session->data().stories().isQuitPrevent()) {

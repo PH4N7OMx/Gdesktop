@@ -257,6 +257,7 @@ enum class DuplicateLookupDirection {
 		&& !item->hasFailed()
 		&& !item->isPinned()
 		&& !item->media()
+		&& !item->richPage()
 		&& !HasNonEmptyReplyMarkup(item)
 		&& (item->id > 0)
 		&& !item->originalText().text.isEmpty();
@@ -330,7 +331,6 @@ enum class DuplicateLookupDirection {
 	return candidate->id > 0
 		&& candidate->isRegular()
 		&& !IsRemoving(candidate)
-		&& !candidate->isService()
 		&& SameThread(origin, candidate);
 }
 
@@ -375,6 +375,8 @@ enum class DuplicateLookupDirection {
 				? current->previousInBlocks()
 				: current->nextInBlocks();
 		}
+		// Detached search results cannot represent the visible group.
+		return nullptr;
 	}
 	const auto peerId = item->history()->peer->id;
 	const auto &owner = item->history()->owner();

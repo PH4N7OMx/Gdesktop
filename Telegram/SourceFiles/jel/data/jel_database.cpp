@@ -354,7 +354,7 @@ void addDeletedMessage(const DeletedMessage &message) {
 			storage.rollback();
 		} catch (...) {
 		}
-		LOG(("Failed to save edited message for some reason: %1").arg(ex.what()));
+		LOG(("Failed to save deleted message: %1").arg(ex.what()));
 	}
 }
 

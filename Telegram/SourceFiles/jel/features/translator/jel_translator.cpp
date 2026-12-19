@@ -123,11 +123,10 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 			};
 			texts.push_back(textWithEntities);
 
-			// todo: entities are not considered in cache key
 			const auto key = generateCacheKey(text, fromLang, toLang, req._provider);
 			cacheKeys.push_back(key);
 
-			if (const auto cached = getFromCache(key)) {
+			if (const auto cached = getFromCache(key, textWithEntities)) {
 				resultTexts.push_back(cached->translatedText);
 			} else {
 				resultTexts.push_back({});
@@ -146,7 +145,7 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 					const auto key = generateMessageCacheKey(peerData->id, msgId, fromLang, toLang, req._provider);
 					cacheKeys.push_back(key);
 
-					if (const auto cached = getFromCache(key)) {
+					if (const auto cached = getFromCache(key, textWithEntities)) {
 						resultTexts.push_back(cached->translatedText);
 					} else {
 						resultTexts.push_back({});
@@ -186,11 +185,13 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 			weakSession = base::make_weak(req.session())](const std::vector<TextWithEntities> &translated) mutable
 	{
 		const auto session = weakSession.get();
-		if (!session || generation != _cacheGeneration) {
+		if (!session
+			|| generation != _cacheGeneration
+			|| translated.size() != uncachedIndices.size()) {
 			triggerFail(id);
 			return;
 		}
-		for (size_t i = 0; i < translated.size() && i < uncachedIndices.size(); ++i) {
+		for (size_t i = 0; i < translated.size(); ++i) {
 			const auto index = uncachedIndices[i];
 			resultTexts[index] = translated[i];
 
@@ -320,18 +321,15 @@ void TranslateManager::insertToCache(const QString &key, const CacheEntry &entry
 	}
 }
 
-std::optional<TranslateManager::CacheEntry> TranslateManager::getFromCache(const QString &key) {
+std::optional<TranslateManager::CacheEntry> TranslateManager::getFromCache(
+		const QString &key,
+		const TextWithEntities &original) {
 	const auto it = _cacheMap.find(key);
-	if (it == _cacheMap.end()) {
+	if (it == _cacheMap.end() || it->second->second.originalText != original) {
 		return std::nullopt;
 	}
-
-	auto entry = it->second->second;
-	_cacheList.erase(it->second);
-	_cacheList.emplace_front(key, entry);
-	_cacheMap[key] = _cacheList.begin();
-
-	return entry;
+	_cacheList.splice(_cacheList.begin(), _cacheList, it->second);
+	return it->second->second;
 }
 
 void TranslateManager::removeLeastRecentlyUsed() {

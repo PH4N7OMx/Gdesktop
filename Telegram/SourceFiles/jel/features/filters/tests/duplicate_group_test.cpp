@@ -104,6 +104,7 @@ struct HistoryItem {
 	bool pinned = false;
 	bool deleted = false;
 	bool hasMedia = false;
+	bool article = false;
 	PeerData *sender = nullptr;
 	PeerData *original = nullptr;
 	PeerData *bot = nullptr;
@@ -130,6 +131,7 @@ struct HistoryItem {
 	bool isPinned() const { return pinned; }
 	bool isDeleted() const { return deleted; }
 	const void *media() const { return hasMedia ? this : nullptr; }
+	bool richPage() const { return article; }
 	const Text &originalText() const { return text; }
 	PeerData *from() const { return sender; }
 	PeerData *originalSender() const { return original; }
@@ -303,6 +305,33 @@ int main() {
 	second->forwarded = false;
 	realThird->forwarded = false;
 	assert(countDuplicateGroupSize(first) == 3);
+
+	second->service = true;
+	assert(countDuplicateGroupSize(first) == 1);
+	assert(!isCollapsedDuplicate(realThird));
+	second->service = false;
+
+	// A message loaded by search is not a visible head for the first row.
+	auto top = ViewElement{ second };
+	auto bottom = ViewElement{ realThird, &top };
+	top.next = &bottom;
+	second->view = &top;
+	realThird->view = &bottom;
+	assert(!isCollapsedDuplicate(second));
+	assert(getDuplicateHead(realThird) == second);
+	assert(collapsedDuplicateGroupSize(second) == 2);
+	second->text.text = "edited";
+	assert(!isCollapsedDuplicate(realThird));
+	second->text = first->text;
+	assert(isCollapsedDuplicate(realThird));
+	second->view = realThird->view = nullptr;
+
+	// Articles may share the same preview but have different blocks.
+	first->article = second->article = true;
+	assert(countDuplicateGroupSize(first) == 1);
+	assert(!isCollapsedDuplicate(second));
+	assert(!getDuplicateHead(realThird));
+	first->article = second->article = false;
 
 	// Expand / collapse toggle behavior.
 	assert(!isDuplicateGroupExpanded(first));

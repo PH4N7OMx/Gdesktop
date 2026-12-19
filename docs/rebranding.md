@@ -8,6 +8,6 @@ Application identities use GummyGram on Windows/macOS and com.gummygram.desktop 
 
 Original author credits, licenses and upstream history links remain accurate. The existing update and remote-configuration endpoints and signing keys are retained until corresponding GummyGram infrastructure exists; they must not be replaced with invented URLs. Project links point to PH4N7OMx/Gdesktop, @GummyDesktop and @GdesktopChat.
 
-Original sources for the two active logos are preserved in docs/assets/branding. Runtime icons are in Telegram/Resources/art/gummy; temporary archives and discarded design iterations are not source dependencies.
+The Raspberry icon family uses Lift (`default`) and Glide (`alt`). The transparent 1024 px masters live in `docs/assets/branding`. The 16–40 px PNGs under `Telegram/Resources/art/gummy` are separate optical sizes with simplified shading. Use these for small tray icons and the corresponding Windows ICO and macOS ICNS entries rather than shrinking the full-size artwork. The existing setting keys keep the selected variant across updates.
 
 Native compilation and application startup are unverified: AGENTS.md says to avoid building the project. Focused codegen/prepare tests, SDK tests and source/resource checks are used instead.

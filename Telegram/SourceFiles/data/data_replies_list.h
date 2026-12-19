@@ -63,6 +63,7 @@ public:
 
 	void readTill(not_null<HistoryItem*> item);
 	void readTill(MsgId tillId);
+	void markReadTillEnd(MsgId tillId, bool onServer);
 
 	[[nodiscard]] bool canDeleteMyTopic() const;
 
@@ -103,7 +104,7 @@ private:
 	void setUnreadCount(std::optional<int> count);
 	void readTill(MsgId tillId, HistoryItem *tillIdItem);
 	void checkReadTillEnd();
-	void sendReadTillRequest();
+	void sendReadTillRequest(bool explicitRead = false);
 	void reloadUnreadCountIfNeeded();
 
 	const not_null<History*> _history;

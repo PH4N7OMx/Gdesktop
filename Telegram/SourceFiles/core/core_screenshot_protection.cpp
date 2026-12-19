@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/core_screenshot_protection.h"
 
 #include "base/event_filter.h"
+#include "jel/features/streamer_mode/streamer_mode.h"
 #include "platform/platform_specific.h"
 
 namespace Core {
@@ -72,7 +73,7 @@ void ScreenshotProtection::apply(not_null<QWidget*> window, bool force) {
 	if (!force && i != _applied.end() && i->second.enabled == enabled) {
 		return;
 	}
-	Platform::SetWindowScreenshotProtection(window, enabled);
+	JelFeatures::StreamerMode::setContentProtection(window, enabled);
 	if (i == _applied.end()) {
 		_applied.emplace(window, Applied{ window.get(), enabled });
 	} else {

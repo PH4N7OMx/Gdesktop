@@ -7,17 +7,118 @@
 #include "jel/data/messages_storage.h"
 
 #include "jel/data/jel_database.h"
+#include "jel/features/filters/filters_controller.h"
+#include "jel/jel_settings.h"
 #include "jel/utils/jel_mapper.h"
 #include "jel/utils/telegram_helpers.h"
+#include "api/api_text_entities.h"
 #include "base/unixtime.h"
+#include "data/data_document.h"
 #include "data/data_forum_topic.h"
+#include "data/data_photo.h"
+#include "data/data_poll.h"
 #include "data/data_session.h"
+#include "data/data_todo_list.h"
+#include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "history/history_item_edition.h"
+#include "iv/iv_rich_page.h"
 #include "main/main_session.h"
 
 namespace JelMessages {
+namespace {
+
+[[nodiscard]] bool pollChanged(
+		not_null<HistoryItem*> item,
+		const MTPDpoll &next) {
+	const auto media = item->media();
+	const auto poll = media ? media->poll() : nullptr;
+	const auto session = &item->history()->session();
+	const auto &answers = next.vanswers().v;
+	const auto count = std::min(int(answers.size()), PollData::kMaxOptions);
+	if (!poll || poll->id != next.vid().v
+		|| poll->question != Api::ParseTextWithEntities(session, next.vquestion())
+		|| int(poll->answers.size()) != count) {
+		return true;
+	}
+	for (auto i = 0; i != count; ++i) {
+		const auto text = answers[i].match([&](const auto &answer) {
+			return Api::ParseTextWithEntities(session, answer.vtext());
+		});
+		if (poll->answers[i].text != text) {
+			return true;
+		}
+	}
+	return false;
+}
+
+[[nodiscard]] bool mediaChanged(
+		not_null<HistoryItem*> item,
+		const MTPMessageMedia *next) {
+	const auto old = item->media();
+	if (!next || next->type() == mtpc_messageMediaEmpty) {
+		return old && !old->webpage();
+	} else if (!old) {
+		return next->type() != mtpc_messageMediaWebPage;
+	}
+	const auto session = &item->history()->session();
+	return next->match([&](const MTPDmessageMediaPhoto &data) {
+		const auto photo = data.vphoto();
+		return !old->photo() || !photo || photo->type() != mtpc_photo
+			|| old->photo()->id != photo->c_photo().vid().v
+			|| old->hasSpoiler() != data.is_spoiler();
+	}, [&](const MTPDmessageMediaDocument &data) {
+		const auto doc = data.vdocument();
+		return !old->document() || !doc || doc->type() != mtpc_document
+			|| old->document()->id != doc->c_document().vid().v
+			|| old->hasSpoiler() != data.is_spoiler();
+	}, [&](const MTPDmessageMediaPoll &data) {
+		return pollChanged(item, data.vpoll().data());
+	}, [&](const MTPDmessageMediaToDo &data) {
+		const auto todo = old->todolist();
+		const auto &next = data.vtodo().data();
+		const auto &tasks = next.vlist().v;
+		if (!todo || todo->title != Api::ParseTextWithEntities(session, next.vtitle())
+			|| todo->items.size() != size_t(tasks.size())) {
+			return true;
+		}
+		for (auto i = 0; i != tasks.size(); ++i) {
+			if (todo->items[i].text != Api::ParseTextWithEntities(
+					session, tasks[i].data().vtitle())) {
+				return true;
+			}
+		}
+		return false;
+	}, [&](const auto &) {
+		return old->archiveMedia() || old->poll() || old->todolist();
+	});
+}
+
+[[nodiscard]] bool contentChanged(
+		not_null<HistoryItem*> item,
+		const HistoryMessageEdition &edit) {
+	const auto page = item->richPage();
+	if (page && edit.richPage) {
+		const auto full = item->fullRichPage();
+		const auto &before = (full && !edit.richPage->part) ? full : page;
+		if (!Iv::RichPagesEqual(*before, *edit.richPage)) {
+			return true;
+		}
+		const auto previous = item->Get<HistoryMessageEdited>();
+		return edit.richPage->part && edit.editDate > 0
+			&& (!previous || edit.editDate > previous->date);
+	} else if (page || edit.richPage) {
+		return true;
+	}
+	const auto media = item->media();
+	const auto &text = item->originalText();
+	const auto changed = (media && text.empty())
+		? (media->consumedMessageText() != edit.textWithEntities)
+		: (text != edit.textWithEntities);
+	return changed || mediaChanged(item, edit.mtpMedia);
+}
 
 template<typename DerivedMessage>
 std::vector<JelMessageBase> convertToBase(const std::vector<DerivedMessage> &messages) {
@@ -37,11 +138,7 @@ void map(not_null<HistoryItem*> item, JelMessageBase &message) {
 	message.groupedId = item->groupId().raw();
 	message.peerId = item->history()->peer->id.value & PeerId::kChatTypeMask;
 	message.fromId = SerializePeerId(item->from()->id);
-	if (item->topic()) {
-		message.topicId = item->topicRootId().bare;
-	} else {
-		message.topicId = 0;
-	}
+	message.topicId = item->history()->isForum() ? item->topicRootId().bare : 0;
 	message.messageId = item->id.bare;
 	message.date = item->date();
 	message.flags = JelMapper::mapItemFlagsToMTPFlags(item);
@@ -70,52 +167,68 @@ void map(not_null<HistoryItem*> item, JelMessageBase &message) {
 	// message.replyMarkupSerialized
 	message.entityCreateDate = base::unixtime::now();
 
-	auto serializedText = JelMapper::serializeTextWithEntities(item);
-	message.text = serializedText.first;
-	message.textEntities = serializedText.second;
-
-	// todo: implement mapping
-	message.mediaPath = "/";
-	// message.hqThumbPath
-	message.documentType = 0; // document type none
-	// message.documentSerialized
-	// message.thumbsSerialized
-	// message.documentAttributesSerialized
-	// message.mimeType
+	JelMapper::storeContent(item, message);
 }
 
-void addEditedMessage(not_null<HistoryItem *> item) {
-	EditedMessage message;
+[[nodiscard]] bool canSaveRevision(not_null<HistoryItem*> item) {
+	const auto &settings = JelSettings::getInstance();
+	const auto user = item->history()->peer->asUser();
+	return settings.saveMessagesHistory()
+		&& item->isRegular()
+		&& !item->isDeleted()
+		&& !item->author()->isSelf()
+		&& (!user || !user->isBot() || settings.saveForBots());
+}
+
+void saveRevision(not_null<HistoryItem*> item) {
+	auto message = EditedMessage();
 	map(item, message);
-
-	if (message.text.empty()) {
-		return;
+	if (!message.text.empty() || !message.documentSerialized.empty()) {
+		JelDatabase::addEditedMessage(message);
 	}
-
-	JelDatabase::addEditedMessage(message);
 }
 
-std::vector<JelMessageBase> getEditedMessages(not_null<HistoryItem*> item, ID minId, ID maxId, int totalLimit) {
-	const ID userId = item->history()->owner().session().userId().bare & PeerId::kChatTypeMask;
-	const auto dialogId = getDialogIdFromPeer(item->history()->peer);
-	const auto msgId = item->id.bare;
+} // namespace
 
+void saveBeforeEdit(
+		not_null<HistoryItem*> item,
+		const HistoryMessageEdition &edit) {
+	if (canSaveRevision(item) && contentChanged(item, edit)) {
+		saveRevision(item);
+	}
+}
+
+void saveBeforeListChange(not_null<HistoryItem*> item) {
+	FiltersController::invalidate(item);
+	if (canSaveRevision(item)) {
+		saveRevision(item);
+	}
+}
+
+void saveBeforePollUpdate(not_null<HistoryItem*> item, const MTPDpoll &poll) {
+	if (pollChanged(item, poll)) {
+		saveBeforeListChange(item);
+	}
+}
+
+std::vector<JelMessageBase> getEditedMessages(ID userId, ID dialogId, ID msgId, ID minId, ID maxId, int totalLimit) {
 	return convertToBase(JelDatabase::getEditedMessages(userId, dialogId, msgId, minId, maxId, totalLimit));
 }
 
-bool hasRevisions(not_null<HistoryItem*> item) {
-	const ID userId = item->history()->owner().session().userId().bare & PeerId::kChatTypeMask;
-	const auto dialogId = getDialogIdFromPeer(item->history()->peer);
-	const auto msgId = item->id.bare;
+bool hasRevisions(not_null<PeerData*> peer, MsgId messageId) {
+	const ID userId = peer->session().userId().bare & PeerId::kChatTypeMask;
+	return JelDatabase::hasRevisions(userId, getDialogIdFromPeer(peer), messageId.bare);
+}
 
-	return JelDatabase::hasRevisions(userId, dialogId, msgId);
+bool hasRevisions(not_null<HistoryItem*> item) {
+	return hasRevisions(item->history()->peer, item->id);
 }
 
 void addDeletedMessage(not_null<HistoryItem*> item) {
-	DeletedMessage message;
+	auto message = DeletedMessage();
 	map(item, message);
 
-	if (message.text.empty()) {
+	if (message.text.empty() && message.documentSerialized.empty()) {
 		return;
 	}
 
@@ -123,10 +236,9 @@ void addDeletedMessage(not_null<HistoryItem*> item) {
 }
 
 std::vector<JelMessageBase>
-getDeletedMessages(not_null<PeerData*> peer, ID topicId, ID minId, ID maxId, int totalLimit, const QString &searchQuery) {
-	const ID userId = peer->session().userId().bare & PeerId::kChatTypeMask;
+getDeletedMessages(ID userId, ID dialogId, ID topicId, ID minId, ID maxId, int totalLimit, const QString &searchQuery) {
 	return convertToBase(
-		JelDatabase::getDeletedMessages(userId, getDialogIdFromPeer(peer), topicId, minId, maxId, totalLimit, searchQuery.toStdString()));
+		JelDatabase::getDeletedMessages(userId, dialogId, topicId, minId, maxId, totalLimit, searchQuery.toStdString()));
 }
 
 bool hasDeletedMessages(not_null<PeerData*> peer, ID topicId) {

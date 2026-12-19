@@ -10,12 +10,11 @@
 #include "tray.h"
 #include "jel/jel_ui_settings.h"
 #include "jel/jel_worker.h"
-#include "jel/features/streamer_mode/streamer_mode.h"
 #include "jel/ui/jel_logo.h"
-#include "jel/jel_worker.h"
 #include "base/unixtime.h"
 #include "core/application.h"
 #include "features/filters/filters_cache_controller.h"
+#include "features/filters/filters_controller.h"
 #include "features/translator/jel_translator.h"
 #include "lang_auto.h"
 #include "data/data_channel.h"
@@ -81,7 +80,6 @@ void repaintApp() {
 	}
 }
 
-rpl::lifetime lifetime; // idk reactivity dies when placed in `GhostModeAccountSettings` as field
 
 constexpr auto kMentionsMutedForever = std::numeric_limits<int>::max();
 
@@ -127,19 +125,45 @@ GhostModeAccountSettings::GhostModeAccountSettings() {
 		_sendUploadProgress.value(),
 		_sendUploadProgressLocked.value(),
 		_sendOfflinePacketAfterOnline.value(),
-		_sendOfflinePacketAfterOnlineLocked.value()
+		_sendOfflinePacketAfterOnlineLocked.value(),
+		_storyGhost.value()
 	) | rpl::on_next([=](
 			bool readMsg, bool readMsgLocked,
 			bool readStories, bool readStoriesLocked,
 			bool online, bool onlineLocked,
 			bool upload, bool uploadLocked,
-			bool offline, bool offlineLocked) {
-		_ghostModeActive = (readMsgLocked || !readMsg)
+			bool offline, bool offlineLocked,
+			bool storyGhost) {
+		_ghostModeActive = storyGhost || ((readMsgLocked || !readMsg)
 			&& (readStoriesLocked || !readStories)
 			&& (onlineLocked || !online)
 			&& (uploadLocked || !upload)
-			&& (offlineLocked || offline);
-	}, lifetime);
+			&& (offlineLocked || offline));
+	}, _lifetime);
+}
+
+rpl::producer<bool> GhostModeAccountSettings::sendReadMessagesValue() const {
+	return rpl::combine(
+		_sendReadMessages.value(),
+		_sendReadMessagesLocked.value(),
+		_storyGhost.value()
+	) | rpl::map([=] { return sendReadMessages(); });
+}
+
+rpl::producer<bool> GhostModeAccountSettings::sendReadStoriesValue() const {
+	return rpl::combine(
+		_sendReadStories.value(),
+		_sendReadStoriesLocked.value(),
+		_storyGhost.value()
+	) | rpl::map([=] { return sendReadStories(); });
+}
+
+rpl::producer<bool> GhostModeAccountSettings::sendOnlinePacketsValue() const {
+	return rpl::combine(
+		_sendOnlinePackets.value(),
+		_sendOnlinePacketsLocked.value(),
+		_storyGhost.value()
+	) | rpl::map([=] { return sendOnlinePackets(); });
 }
 
 void GhostModeAccountSettings::setSendReadMessages(bool val) {
@@ -483,21 +507,8 @@ void JelSettings::load() {
 		LOG(("GummyGramSettings: using defaults, no valid settings file"));
 	}
 
-	if (cGhost()) {
-		auto &ghost = JelSettings::ghost();
-		ghost._sendReadMessages = false;
-		ghost._sendReadStories = false;
-		ghost._sendOnlinePackets = false;
-		ghost._sendUploadProgress = false;
-		ghost._sendOfflinePacketAfterOnline = true;
-	}
-
 	settings.validate();
 	settings.scheduleMentionsMuteExpiry();
-
-	if (settings.streamerMode()) {
-		JelFeatures::StreamerMode::apply(true);
-	}
 }
 
 void JelSettings::save() {
@@ -537,7 +548,16 @@ void JelSettings::save() {
 }
 
 void JelSettings::reset() {
-	getInstance() = JelSettings();
+	auto &settings = getInstance();
+	settings.setUseGlobalGhostMode(true);
+	auto defaults = JelSettings();
+	for (const auto &[id, account] : settings._ghostAccounts) {
+		from_json(nlohmann::json::object(), *account);
+	}
+	// Keep live sessions subscribed to their original settings objects.
+	defaults._ghostAccounts = std::move(settings._ghostAccounts);
+	defaults._storyGhostUserId = settings._storyGhostUserId;
+	settings = std::move(defaults);
 	save();
 }
 
@@ -547,12 +567,14 @@ GhostModeAccountSettings &JelSettings::ghost(not_null<Main::Session*> session) {
 
 GhostModeAccountSettings &JelSettings::ghost(uint64 userId) {
 	auto &settings = getInstance();
-	auto overriddenId = settings.getOverriddenGhostUserId(userId);
+	return settings.ghostForId(settings.getOverriddenGhostUserId(userId));
+}
 
-	auto it = settings._ghostAccounts.find(overriddenId);
-	if (it == settings._ghostAccounts.end()) {
+GhostModeAccountSettings &JelSettings::ghostForId(uint64 id) {
+	auto it = _ghostAccounts.find(id);
+	if (it == _ghostAccounts.end()) {
 		auto account = std::make_unique<GhostModeAccountSettings>();
-		it = settings._ghostAccounts.emplace(overriddenId, std::move(account)).first;
+		it = _ghostAccounts.emplace(id, std::move(account)).first;
 	}
 
 	return *it->second;
@@ -567,9 +589,56 @@ GhostModeAccountSettings &JelSettings::ghost() {
 	return ghost(0);
 }
 
+rpl::producer<bool> JelSettings::sendReadMessagesValue(
+		not_null<Main::Session*> session) {
+	return getInstance().useGlobalGhostModeValue(
+	) | rpl::map([=](bool) {
+		return ghost(session).sendReadMessagesValue();
+	}) | rpl::flatten_latest() | rpl::distinct_until_changed();
+}
+
+rpl::producer<bool> JelSettings::sendReadStoriesValue(
+		not_null<Main::Session*> session) {
+	return getInstance().useGlobalGhostModeValue(
+	) | rpl::map([=](bool) {
+		return ghost(session).sendReadStoriesValue();
+	}) | rpl::flatten_latest() | rpl::distinct_until_changed();
+}
+
+rpl::producer<bool> JelSettings::sendOnlinePacketsValue(
+		not_null<Main::Session*> session) {
+	return getInstance().useGlobalGhostModeValue(
+	) | rpl::map([=](bool) {
+		return ghost(session).sendOnlinePacketsValue();
+	}) | rpl::flatten_latest() | rpl::distinct_until_changed();
+}
+
+void JelSettings::beginStoryGhost(not_null<Main::Session*> session) {
+	const auto id = session->userId().bare;
+	if (_storyGhostUserId && _storyGhostUserId != id && !useGlobalGhostMode()) {
+		ghost(_storyGhostUserId)._storyGhost = false;
+	}
+	_storyGhostUserId = id;
+	ghost(id)._storyGhost = true;
+	JelWorker::markAsOnline(session);
+}
+
+void JelSettings::endStoryGhost(Main::Session *session) {
+	if (session && _storyGhostUserId == session->userId().bare) {
+		ghost(base::take(_storyGhostUserId))._storyGhost = false;
+	}
+}
+
 void JelSettings::setUseGlobalGhostMode(bool val) {
 	if (_useGlobalGhostMode.current() == val) return;
+	const auto previous = _storyGhostUserId ? &ghost(_storyGhostUserId) : nullptr;
+	if (previous) {
+		ghostForId(val ? 0 : _storyGhostUserId)._storyGhost = true;
+	}
 	_useGlobalGhostMode = val;
+	if (previous) {
+		previous->_storyGhost = false;
+	}
 	save();
 }
 
@@ -1321,7 +1390,6 @@ void JelSettings::expireMentionsMutes() {
 void JelSettings::setStreamerMode(bool val) {
 	if (_streamerMode.current() == val) return;
 	_streamerMode = val;
-	JelFeatures::StreamerMode::apply(val);
 	save();
 }
 

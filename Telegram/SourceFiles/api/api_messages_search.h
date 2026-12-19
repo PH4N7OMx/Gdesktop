@@ -53,6 +53,7 @@ public:
 	explicit MessagesSearch(not_null<History*> history);
 	~MessagesSearch();
 
+	void cancel();
 	void searchMessages(Request request);
 	void searchMore();
 

@@ -85,7 +85,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/basic_click_handlers.h"
 #include "ui/delayed_activation.h"
-#include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "wallet/wallet_panel.h"
@@ -107,6 +106,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_wallet.h"
 
 #include <QSvgRenderer>
+#include <QtGui/QPainter>
 
 // GummyGram includes
 #include "jel/jel_settings.h"
@@ -164,7 +164,7 @@ constexpr auto kPopularAppBotsLimit = 100;
 		QImage::Format_ARGB32_Premultiplied);
 	image.setDevicePixelRatio(ratio);
 	image.fill(Qt::transparent);
-	auto painter = Painter(&image);
+	auto painter = QPainter(&image);
 	emoji.paint(painter, Ui::Text::CustomEmoji::Context{
 		.textColor = textColor,
 		.size = QSize(size, size),
@@ -520,7 +520,7 @@ void FillBotUsepic(
 	}, title->lifetime());
 	if (icon) {
 		title->paintRequest() | rpl::on_next([=] {
-			auto p = Painter(title);
+			auto p = QPainter(title);
 			p.fillRect(title->rect(), Qt::transparent);
 			const auto x = std::min(
 				titleLabel->textMaxWidth() + st::lineWidth,
@@ -710,9 +710,6 @@ public:
 		const AttachWebViewBot &bot,
 		Fn<void()> callback);
 
-	bool isEnabled() const override;
-	not_null<QAction*> action() const override;
-
 	[[nodiscard]] rpl::producer<bool> forceShown() const;
 
 	void handleKeyPress(not_null<QKeyEvent*> e) override;
@@ -726,10 +723,9 @@ private:
 	int contentHeight() const override;
 
 	void prepare();
-	void paint(Painter &p);
+	void paint(QPainter &p);
 
 	const std::shared_ptr<Ui::Show> _show;
-	const not_null<QAction*> _dummyAction;
 	const style::Menu &_st;
 	const AttachWebViewBot _bot;
 
@@ -752,7 +748,6 @@ BotAction::BotAction(
 	Fn<void()> callback)
 : ItemBase(parent, st)
 , _show(std::move(show))
-, _dummyAction(Ui::CreateChild<QAction>(parent))
 , _st(st)
 , _bot(bot)
 , _icon(this, _bot.media)
@@ -767,7 +762,7 @@ BotAction::BotAction(
 
 	paintRequest(
 	) | rpl::on_next([=] {
-		Painter p(this);
+		auto p = QPainter(this);
 		paint(p);
 	}, lifetime());
 
@@ -775,7 +770,7 @@ BotAction::BotAction(
 	prepare();
 }
 
-void BotAction::paint(Painter &p) {
+void BotAction::paint(QPainter &p) {
 	const auto selected = isSelected();
 	if (selected && _st.itemBgOver->c.alpha() < 255) {
 		p.fillRect(0, 0, width(), _height, _st.itemBg);
@@ -807,14 +802,6 @@ void BotAction::prepare() {
 	_textWidth = w - (goodWidth - textWidth);
 	setMinWidth(w);
 	update();
-}
-
-bool BotAction::isEnabled() const {
-	return true;
-}
-
-not_null<QAction*> BotAction::action() const {
-	return _dummyAction;
 }
 
 void BotAction::contextMenuEvent(QContextMenuEvent *e) {
@@ -998,7 +985,7 @@ WebViewSource WebViewInstance::source() const {
 }
 
 void WebViewInstance::activate() {
-	if (_panel) {
+	if (_panel && !_vulnerableWebViewRefused) {
 		_panel->requestActivate();
 	} else {
 		PendingActivation = this;
@@ -1026,6 +1013,9 @@ void WebViewInstance::requestFullBot() {
 }
 
 void WebViewInstance::resolve() {
+	if (warnVulnerableWebView()) {
+		return;
+	}
 	requestFullBot();
 	v::match(_source, [&](WebViewSourceButton data) {
 		confirmOpen([=] {
@@ -1138,9 +1128,7 @@ void WebViewInstance::resolveApp(
 		const auto done = crl::guard(this, [=](Result value, auto) {
 			if (value == Result::Cancelled) {
 				close();
-			} else if (value != Result::Unsupported) {
-				requestApp(true);
-			} else if (confirm) {
+			} else if (value == Result::Unsupported && confirm) {
 				confirmAppOpen(writeAccess, [=](bool allowWrite) {
 					requestApp(allowWrite);
 				}, forceConfirmation);
@@ -1198,7 +1186,7 @@ void WebViewInstance::confirmAppOpen(
 		|| (!forceConfirmation
 			&& (_bot->isVerified()
 				|| _session->local().isPeerTrustedOpenWebView(_bot->id)))) {
-		done(writeAccess);
+		done(false);
 		return;
 	}
 	_parentShow->show(Box([=](not_null<Ui::GenericBox*> box) {
@@ -1263,7 +1251,7 @@ void WebViewInstance::requestButton() {
 				: Flag(0))
 			| (action.replyTo ? Flag::f_reply_to : Flag(0))
 			| (action.options.sendAs ? Flag::f_send_as : Flag(0))
-			| (action.options.silent ? Flag::f_silent : Flag(0))),
+			| (action.options.sendSilent() ? Flag::f_silent : Flag(0))),
 		action.history->peer->input(),
 		_bot->inputUser(),
 		MTP_bytes(_button.url),
@@ -1445,6 +1433,7 @@ void WebViewInstance::maybeChooseAndRequestButton(PeerTypes supported) {
 	const auto bot = _bot;
 	const auto button = _button;
 	const auto weak = _context.controller;
+	const auto confirmed = _vulnerableWebViewConfirmed;
 	const auto done = [=](not_null<Data::Thread*> thread) {
 		if (const auto controller = WindowForThread(weak, thread)) {
 			thread->session().attachWebView().open({
@@ -1452,6 +1441,7 @@ void WebViewInstance::maybeChooseAndRequestButton(PeerTypes supported) {
 				.context = {
 					.controller = controller,
 					.action = Api::SendAction(thread),
+					.maySkipVulnerableWarning = confirmed,
 				},
 				.button = button,
 				.source = InlineBots::WebViewSourceLinkAttachMenu{
@@ -1526,14 +1516,11 @@ void WebViewInstance::show(ShowArgs &&args) {
 		.allowClipboardRead = allowClipboardRead,
 		.downloadsProgress = downloads->progress(_bot),
 	});
-	started(args.result.queryId);
-
-	if (const auto strong = PendingActivation.get()) {
-		if (strong == this) {
-			PendingActivation = nullptr;
-			_panel->requestActivate();
-		}
+	if (_vulnerableWebViewRefused) {
+		return;
 	}
+	started(args.result.queryId);
+	applyPendingActivation();
 }
 
 void WebViewInstance::showGame() {
@@ -1553,6 +1540,56 @@ void WebViewInstance::showGame() {
 		.delegate = static_cast<Ui::BotWebView::Delegate*>(this),
 		.menuButtons = Ui::BotWebView::MenuButton::ShareGame,
 	});
+	if (_vulnerableWebViewRefused) {
+		return;
+	}
+	applyPendingActivation();
+}
+
+void WebViewInstance::applyPendingActivation() {
+	if (PendingActivation.get() == this) {
+		PendingActivation = nullptr;
+		_panel->requestActivate();
+	}
+}
+
+bool WebViewInstance::vulnerableWebViewAllowed() const {
+	return _vulnerableWebViewConfirmed
+		|| _context.maySkipVulnerableWarning
+		|| _bot->isVerified();
+}
+
+bool WebViewInstance::warnVulnerableWebView() {
+	if (vulnerableWebViewAllowed() || !Webview::KnownVulnerable()) {
+		return false;
+	}
+	const auto confirmed = [=](Fn<void()> close) {
+		_vulnerableWebViewConfirmed = true;
+		close();
+		resolve();
+	};
+	const auto cancelled = [=](Fn<void()> close) {
+		botClose();
+		close();
+	};
+	_parentShow->show(Box([=](not_null<Ui::GenericBox*> box) {
+		FillBotUsepic(box, _bot, _context.controller);
+		Ui::ConfirmBox(
+			box,
+			{
+				.text = tr::lng_bot_webview_vulnerable_text(
+					tr::now,
+					lt_bot,
+					tr::bold('@' + _bot->username()),
+					tr::rich),
+				.confirmed = crl::guard(this, confirmed),
+				.cancelled = crl::guard(this, cancelled),
+				.confirmText = tr::lng_continue(),
+				.confirmStyle = &st::attentionBoxButton,
+				.title = tr::lng_bot_webview_vulnerable_title(),
+			});
+	}));
+	return true;
 }
 
 void WebViewInstance::close() {
@@ -1595,7 +1632,7 @@ void WebViewInstance::started(uint64 queryId) {
 			MTP_flags(Flag(0)
 				| (action.replyTo ? Flag::f_reply_to : Flag(0))
 				| (action.options.sendAs ? Flag::f_send_as : Flag(0))
-				| (action.options.silent ? Flag::f_silent : Flag(0))),
+				| (action.options.sendSilent() ? Flag::f_silent : Flag(0))),
 			action.history->peer->input(),
 			_bot->inputUser(),
 			MTP_long(queryId),
@@ -2458,6 +2495,32 @@ void WebViewInstance::botOpenPrivacyPolicy() {
 	}
 }
 
+bool WebViewInstance::botVulnerableWebViewAllowed() {
+	return vulnerableWebViewAllowed();
+}
+
+void WebViewInstance::botRefusedVulnerableWebView() {
+	_vulnerableWebViewRefused = true;
+	crl::on_main(this, [=] {
+		if (!_parentShow->valid()
+			|| (_context.dialogsEntryState.key && !_contextThread)) {
+			close();
+			return;
+		}
+		auto descriptor = WebViewDescriptor{
+			.bot = _bot,
+			.parentShow = _parentShow,
+			.context = _context,
+			.button = _button,
+			.source = _source,
+		};
+		const auto attach = &_session->attachWebView();
+		if (attach->close(this)) {
+			attach->open(std::move(descriptor));
+		}
+	});
+}
+
 void WebViewInstance::botClose() {
 	crl::on_main(this, [=] { close(); });
 }
@@ -2648,18 +2711,19 @@ void AttachWebView::destroyDeferred(
 	});
 }
 
-void AttachWebView::close(not_null<WebViewInstance*> instance) {
+bool AttachWebView::close(not_null<WebViewInstance*> instance) {
 	const auto i = ranges::find(
 		_instances,
 		instance.get(),
 		&std::unique_ptr<WebViewInstance>::get);
 	if (i == end(_instances)) {
-		return;
+		return false;
 	}
 	auto taken = std::vector<std::unique_ptr<WebViewInstance>>();
 	taken.push_back(base::take(*i));
 	_instances.erase(i);
 	destroyDeferred(std::move(taken));
+	return true;
 }
 
 void AttachWebView::closeAll() {
@@ -2746,13 +2810,6 @@ bool AttachWebView::disclaimerAccepted(const AttachWebViewBot &bot) const {
 	return _disclaimerAccepted.contains(bot.user);
 }
 
-bool AttachWebView::showMainMenuNewBadge(
-		const AttachWebViewBot &bot) const {
-	return bot.inMainMenu
-		&& bot.disclaimerRequired
-		&& !disclaimerAccepted(bot);
-}
-
 void AttachWebView::requestAddToMenu(
 		not_null<UserData*> bot,
 		Fn<void(AddToMenuResult, PeerTypes supported)> done) {
@@ -2779,6 +2836,10 @@ void AttachWebView::requestAddToMenu(
 	process.requestId = _session->api().request(
 		MTPmessages_GetAttachMenuBot(bot->inputUser())
 	).done([=](const MTPAttachMenuBotsBot &result) {
+		if (Core::App().passcodeLocked()) {
+			finish(AddToMenuResult::Cancelled, {});
+			return;
+		}
 		_addToMenu[bot].requestId = 0;
 		const auto &data = result.data();
 		_session->data().processUsers(data.vusers());
@@ -2858,6 +2919,9 @@ void AttachWebView::resolveUsername(
 }
 
 void AttachWebView::open(WebViewDescriptor &&descriptor) {
+	if (Core::App().passcodeLocked()) {
+		return;
+	}
 	for (const auto &instance : _instances) {
 		if (instance->bot() == descriptor.bot
 			&& instance->source() == descriptor.source) {
@@ -3095,7 +3159,7 @@ std::unique_ptr<Ui::DropdownMenu> MakeAttachBotsMenu(
 			attach(false);
 		}, &st::menuIconFile);
 	}
-	const auto moneyIndex = int(raw->actions().size());
+	const auto moneyIndex = int(raw->items().size());
 	if (peer->canCreatePolls(false)) {
 		raw->addAction(tr::lng_polls_menu_item(tr::now), [=] {
 			const auto action = actionFactory();
@@ -3200,7 +3264,7 @@ std::unique_ptr<Ui::DropdownMenu> MakeAttachBotsMenu(
 		}, action->lifetime());
 		raw->addAction(std::move(action));
 	}
-	if (raw->actions().empty()) {
+	if (raw->items().empty()) {
 		return nullptr;
 	}
 	if (const auto user = peer->asUser()) {
@@ -3219,7 +3283,7 @@ std::unique_ptr<Ui::DropdownMenu> MakeAttachBotsMenu(
 			return Wallet::CanOfferSendMoney(user);
 		};
 		struct MoneyState {
-			QAction *action = nullptr;
+			Ui::Menu::ItemBase *action = nullptr;
 			bool queued = false;
 		};
 		const auto state = raw->lifetime().make_state<MoneyState>();
@@ -3233,29 +3297,24 @@ std::unique_ptr<Ui::DropdownMenu> MakeAttachBotsMenu(
 			menu->finishAnimating();
 			menu->clearSelection();
 			if (wanted) {
-				const auto action = Ui::Menu::CreateAction(
-					menu,
-					tr::lng_wallet_menu(tr::now),
-					crl::guard(controller, crl::guard(session, [=] {
-						if (canOffer()) {
-							Wallet::OpenSendMoney(controller, user);
-						}
-					})));
+				const auto sendMoney = crl::guard(session, [=] {
+					if (canOffer()) {
+						Wallet::OpenSendMoney(controller, user);
+					}
+				});
+				const auto callback = crl::guard(controller, sendMoney);
 				state->action = menu->insertAction(
 					moneyIndex,
 					base::make_unique_q<Ui::Menu::Action>(
 						menu,
 						menu->st(),
-						action,
+						tr::lng_wallet_menu(tr::now),
+						callback,
 						&st::walletMenuIcon,
 						&st::walletMenuIcon));
 			} else {
 				state->action = nullptr;
 				menu->removeAction(moneyIndex);
-				const auto &remaining = menu->actions();
-				for (auto i = 0; i != int(remaining.size()); ++i) {
-					menu->itemForAction(remaining[i])->setIndex(i);
-				}
 			}
 		};
 		const auto schedule = [=] {

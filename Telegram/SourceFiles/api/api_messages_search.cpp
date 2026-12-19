@@ -48,6 +48,9 @@ constexpr auto kSearchPerPage = 50;
 [[nodiscard]] QString RequestToToken(
 		const MessagesSearch::Request &request) {
 	auto result = request.query;
+	if (request.topMsgId) {
+		result += u"\ntopic:"_q + QString::number(request.topMsgId.bare);
+	}
 	if (request.from) {
 		result += '\n' + QString::number(request.from->id.value);
 	}
@@ -82,27 +85,28 @@ MessagesSearch::MessagesSearch(not_null<History*> history)
 }
 
 MessagesSearch::~MessagesSearch() {
-	_history->owner().histories().cancelRequest(
-		base::take(_searchInHistoryRequest));
+	cancel();
 }
 
-void MessagesSearch::searchMessages(Request request) {
+void MessagesSearch::cancel() {
 	_history->owner().histories().cancelRequest(
 		base::take(_searchInHistoryRequest));
 	_requestId = 0;
+	_exhausted = true;
+	_oldest.reset();
+	_oldestMessageIds.clear();
+}
+
+void MessagesSearch::searchMessages(Request request) {
+	cancel();
 	_request = std::move(request);
 	_offsetId = {};
 	_loadedCount = 0;
 	_emptyClientPages = 0;
 	_exhausted = false;
-	_oldest.reset();
-	_oldestMessageIds.clear();
 	if (_request.extraFilters.isOldestFirst()) {
 		const auto bounds = Jel::ResolveSearchDateBounds(_request.extraFilters);
-		const auto hasTextOrFrom = !_request.query.isEmpty()
-			|| (_request.from != nullptr)
-			|| !_request.tags.empty();
-		_oldest.start(!bounds.empty(), hasTextOrFrom, kSearchPerPage);
+		_oldest.start(!bounds.empty(), kSearchPerPage);
 	}
 	searchRequest();
 }
@@ -132,12 +136,10 @@ void MessagesSearch::emitOldestResult(
 	_exhausted = stepResult.exhausted;
 	_loadedCount += int(items.size());
 	auto total = stepResult.totalCount;
-	if (_request.extraFilters.hasClientSideSenderFilter()) {
-		total = _exhausted
-			? _loadedCount
-			: std::max(_loadedCount + 1, total);
-	} else if (_exhausted && total > _loadedCount) {
+	if (_exhausted) {
 		total = _loadedCount;
+	} else if (_request.extraFilters.hasClientSideSenderFilter()) {
+		total = std::max(_loadedCount + 1, total);
 	}
 	const auto bounds = Jel::ResolveSearchDateBounds(_request.extraFilters);
 	const auto applyClientFilter = _request.extraFilters.hasClientSideSenderFilter()
@@ -214,20 +216,19 @@ void MessagesSearch::searchRequest() {
 			MTP_int(0), // min_id
 			MTP_long(0) // hash
 		)).done([=](const TLMessages &result, mtpRequestId id) {
-			_searchInHistoryRequest = 0;
-			searchReceived(result, id, nextToken);
-			finish();
-		}).fail([=](const MTP::Error &error, mtpRequestId id) {
-			_searchInHistoryRequest = 0;
-
 			if (_requestId == id) {
-				_requestId = 0;
+				_searchInHistoryRequest = 0;
+				searchReceived(result, id, nextToken);
 			}
-			if (error.type() == u"SEARCH_QUERY_EMPTY"_q) {
+			finish();
+		}).fail([=](const MTP::Error &, mtpRequestId id) {
+			if (_requestId == id) {
+				_searchInHistoryRequest = 0;
+				_requestId = 0;
 				_exhausted = true;
 				_oldest.reset();
 				_oldestMessageIds.clear();
-				_messagesFounds.fire({ 0, MessageIdsList(), nextToken });
+				_messagesFounds.fire({ _loadedCount, {}, nextToken });
 			}
 
 			finish();
@@ -397,23 +398,26 @@ void MessagesSearch::searchReceived(
 		return FoundMessages{ total, std::move(items), nextToken };
 	}, [&](const MTPDmessages_messagesNotModified &data) {
 		serverExhausted = true;
-		return FoundMessages{};
+		return FoundMessages{ _loadedCount, {}, nextToken };
 	});
 	if (!_offsetId && _request.extraFilters.isDefault()) {
 		_cacheOfStartByToken.emplace(nextToken, result);
 	}
 	_requestId = 0;
-	if (rawCount == 0 || serverExhausted) {
+	if (!minRawMsgId
+		|| (_offsetId && minRawMsgId >= _offsetId)
+		|| serverExhausted) {
 		_exhausted = true;
+	}
+	if (_offsetId && minRawMsgId >= _offsetId) {
+		found.messages.clear();
 	}
 	_offsetId = minRawMsgId;
 	_loadedCount += int(found.messages.size());
-	if (_request.extraFilters.hasClientSideSenderFilter()) {
-		found.total = _exhausted
-			? _loadedCount
-			: std::max(_loadedCount + 1, found.total);
-	} else if (_exhausted && found.total > _loadedCount) {
+	if (_exhausted) {
 		found.total = _loadedCount;
+	} else if (_request.extraFilters.hasClientSideSenderFilter()) {
+		found.total = std::max(_loadedCount + 1, found.total);
 	}
 	if (applyClientFilter
 		&& found.messages.empty()

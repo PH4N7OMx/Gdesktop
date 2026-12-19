@@ -8,13 +8,26 @@
 
 #include "apiwrap.h"
 #include "api/api_text_entities.h"
+#include "data/data_document.h"
+#include "data/data_photo.h"
+#include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "iv/iv_rich_page.h"
+#include "jel/data/entities.h"
+#include "lang/lang_keys.h"
 #include "mtproto/connection_abstract.h"
 #include "mtproto/details/mtproto_dump_to_text.h"
 
+#include <cstring>
+
 namespace JelMapper {
+namespace {
+
+constexpr auto kArticle = -1;
+constexpr auto kAttachment = -2;
+constexpr auto kAttachmentWithCaption = -3;
 
 constexpr auto kMessageFlagUnread = 0x00000001;
 constexpr auto kMessageFlagOut = 0x00000002;
@@ -44,7 +57,7 @@ constexpr auto kMessageFlagInvertMedia = 0x08000000;
 constexpr auto kMessageFlagHasSavedPeer = 0x10000000;
 
 template<typename MTPObject>
-std::vector<char> serializeObject(MTPObject object) {
+std::vector<char> serializeObject(const MTPObject &object) {
 	mtpBuffer buffer;
 	object.write(buffer);
 
@@ -56,41 +69,143 @@ std::vector<char> serializeObject(MTPObject object) {
 }
 
 template<typename MTPObject>
-MTPObject deserializeObject(std::vector<char> serialized) {
-	gsl::span<char> span(serialized.data(), serialized.size());
-
-	auto from = reinterpret_cast<const mtpPrime*>(span.data());
-	const auto end = from + span.size() / sizeof(mtpPrime);
-
-	MTPObject data;
-	if (!data.read(from, end)) {
-		LOG(("JelMapper: Failed to deserialize object"));
+std::optional<MTPObject> deserializeObject(const std::vector<char> &bytes) {
+	if (bytes.empty() || bytes.size() % sizeof(mtpPrime)) {
+		return std::nullopt;
+	}
+	auto buffer = mtpBuffer(bytes.size() / sizeof(mtpPrime));
+	std::memcpy(buffer.data(), bytes.data(), bytes.size());
+	auto from = buffer.constData();
+	const auto end = from + buffer.size();
+	auto data = MTPObject();
+	if (!data.read(from, end) || from != end) {
+		return std::nullopt;
 	}
 	return data;
 }
 
-std::pair<std::string, std::vector<char>> serializeTextWithEntities(not_null<HistoryItem*> item) {
-	if (item->emptyText()) {
-		return std::make_pair("", std::vector<char>());
+[[nodiscard]] TextWithEntities archiveText(
+		not_null<HistoryItem*> item,
+		JelMessageBase &message) {
+	const auto full = item->fullRichPage();
+	if (const auto page = full ? full : item->richPage()) {
+		if (const auto &source = page->original.message) {
+			message.documentType = kArticle;
+			message.documentSerialized = serializeObject(*source);
+		}
+		auto text = Iv::FlattenRichPageToSimpleText(*page);
+		if (page->part) {
+			text.append(QChar(0x2026));
+		}
+		return text;
 	}
-	auto textWithEntities = item->originalText();
-
-
-	std::vector<char> entities;
-	if (!textWithEntities.entities.empty()) {
-		const auto mtpEntities = Api::EntitiesToMTP(
-			&item->history()->session(),
-			textWithEntities.entities,
-			Api::ConvertOption::WithLocal);
-
-		entities = serializeObject(mtpEntities);
+	if (item->isService()) {
+		return TextWithEntities::Simple(item->notificationText().text);
 	}
-
-	return std::make_pair(textWithEntities.text.toStdString(), entities);
+	const auto &caption = item->originalText();
+	const auto media = item->media();
+	if (!media) {
+		return caption;
+	}
+	if (const auto wire = media->archiveMedia()) {
+		message.documentType = caption.empty()
+			? kAttachment
+			: kAttachmentWithCaption;
+		message.documentSerialized = serializeObject(*wire);
+	}
+	if (media->poll() || media->todolist() || media->location()
+		|| media->sharedContact()) {
+		auto text = media->clipboardText().rich;
+		if (!text.empty()) {
+			return text;
+		}
+	}
+	if (!caption.empty()) {
+		return caption;
+	}
+	auto text = TextWithEntities::Simple(media->notificationText().text);
+	if (const auto consumed = media->consumedMessageText(); !consumed.empty()) {
+		text.append(u"\n"_q).append(consumed);
+	}
+	return text.empty()
+		? TextWithEntities::Simple(tr::lng_in_dlg_file(tr::now))
+		: text;
 }
 
-MTPVector<MTPMessageEntity> deserializeTextWithEntities(std::vector<char> serialized) {
-	return deserializeObject<MTPVector<MTPMessageEntity>>(serialized);
+} // namespace
+
+void storeContent(not_null<HistoryItem*> item, JelMessageBase &message) {
+	const auto text = archiveText(item, message);
+	message.text = text.text.toStdString();
+	if (!text.entities.empty()) {
+		message.textEntities = serializeObject(Api::EntitiesToMTP(
+			&item->history()->session(),
+			text.entities));
+	}
+}
+
+not_null<HistoryItem*> restoreContent(
+		not_null<History*> history,
+		HistoryItemCommonFields fields,
+		const JelMessageBase &message) {
+	auto text = TextWithEntities::Simple(QString::fromStdString(message.text));
+	if (const auto entities = deserializeObject<MTPVector<MTPMessageEntity>>(
+			message.textEntities)) {
+		text.entities = Api::EntitiesFromMTP(&history->session(), entities->v);
+	}
+	if (message.documentType == kArticle) {
+		if (const auto wire = deserializeObject<MTPRichMessage>(
+				message.documentSerialized)) {
+			const auto page = Iv::ParseRichPage(&history->session(), *wire);
+			if (page && !page->part && !page->blocks.empty()) {
+				const auto item = history->makeMessage(
+					std::move(fields),
+					Iv::FlattenRichPageSummary(page),
+					MTP_messageMediaEmpty());
+				item->setRichPage(page);
+				return item;
+			}
+		}
+	} else if (message.documentType == kAttachment
+		|| message.documentType == kAttachmentWithCaption) {
+		const auto wire = deserializeObject<MTPMessageMedia>(
+			message.documentSerialized);
+		const auto caption = (message.documentType == kAttachment)
+			? TextWithEntities()
+			: text;
+		auto &owner = history->owner();
+		if (wire && wire->type() == mtpc_messageMediaPhoto) {
+			const auto &data = wire->c_messageMediaPhoto();
+			if (const auto photo = data.vphoto()
+				; photo && photo->type() == mtpc_photo && !data.vttl_seconds()) {
+				const auto loaded = owner.photo(photo->c_photo().vid().v);
+				fields.mediaSpoiler = data.is_spoiler();
+				const auto image = loaded->isNull()
+					? owner.processPhoto(*photo)
+					: loaded;
+				if (!image->isNull()) {
+					return history->makeMessage(std::move(fields), image, caption);
+				}
+			}
+		} else if (wire && wire->type() == mtpc_messageMediaDocument) {
+			const auto &data = wire->c_messageMediaDocument();
+			if (const auto doc = data.vdocument()
+				; doc && doc->type() == mtpc_document && !data.vttl_seconds()) {
+				const auto loaded = owner.document(doc->c_document().vid().v);
+				fields.mediaSpoiler = data.is_spoiler();
+				const auto file = loaded->isNull()
+					? owner.processDocument(*doc)
+					: loaded;
+				if (!file->isNull()) {
+					return history->makeMessage(std::move(fields), file, caption);
+				}
+			}
+		}
+	}
+	return history->makeMessage(
+		std::move(fields),
+		text,
+		MTP_messageMediaEmpty());
 }
 
 int mapItemFlagsToMTPFlags(not_null<HistoryItem*> item) {

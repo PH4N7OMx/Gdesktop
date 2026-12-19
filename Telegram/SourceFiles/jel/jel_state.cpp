@@ -6,12 +6,9 @@
 // Copyright @Radolyn, 2026
 #include "jel/jel_state.h"
 
-#include "jel/jel_settings.h"
-
 namespace JelState {
 
 std::unordered_map<PeerId, std::unordered_set<MsgId>> hiddenMessages;
-Main::Session *disableGhostModeOnStoryCloseSession = nullptr;
 
 void hide(PeerId peerId, MsgId messageId) {
 	hiddenMessages[peerId].insert(messageId);
@@ -31,20 +28,6 @@ bool isHidden(PeerId peerId, MsgId messageId) {
 
 bool isHidden(not_null<HistoryItem*> item) {
 	return isHidden(item->history()->peer->id, item->id);
-}
-
-void setDisableGhostModeOnStoryClose(Main::Session *session) {
-	disableGhostModeOnStoryCloseSession = session;
-}
-
-void disableGhostModeOnStoryClose(Main::Session *session) {
-	if (disableGhostModeOnStoryCloseSession != session) {
-		return;
-	}
-	disableGhostModeOnStoryCloseSession = nullptr;
-	if (session) {
-		JelSettings::ghost(session).setGhostModeEnabled(false);
-	}
 }
 
 }

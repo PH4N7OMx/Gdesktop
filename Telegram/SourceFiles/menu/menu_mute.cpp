@@ -27,10 +27,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/menu/menu_action.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/popup_menu.h"
-#include "ui/painter.h"
 
 #include "styles/style_info.h" // infoTopBarMenu
 #include "styles/style_menu_icons.h"
+
+#include <QtGui/QPainter>
 
 namespace MuteMenu {
 namespace {
@@ -115,13 +116,14 @@ MuteItem::MuteItem(
 : Ui::Menu::Action(
 	parent,
 	st,
-	Ui::CreateChild<QAction>(parent.get()),
+	QString(),
+	nullptr,
 	nullptr,
 	nullptr)
 , _itemIconPosition(st.itemIconPosition) {
 	descriptor.isMutedValue(
 	) | rpl::on_next([=](bool isMuted) {
-		action()->setText(isMuted
+		setText(isMuted
 			? tr::lng_mute_menu_duration_unmute(tr::now)
 			: tr::lng_mute_menu_duration_forever(tr::now));
 		if (_inited && isMuted == _isMuted) {
@@ -143,7 +145,7 @@ MuteItem::MuteItem(
 }
 
 void MuteItem::paintEvent(QPaintEvent *e) {
-	Painter p(this);
+	auto p = QPainter(this);
 
 	const auto progress = _animation.value(_isMuted ? 1. : 0.);
 	const auto color = anim::color(
@@ -167,7 +169,8 @@ MentionsMuteItem::MentionsMuteItem(
 : Ui::Menu::Action(
 	parent,
 	st,
-	Ui::CreateChild<QAction>(parent.get()),
+	QString(),
+	nullptr,
 	nullptr,
 	nullptr)
 , _itemIconPosition(st.itemIconPosition)
@@ -183,7 +186,7 @@ MentionsMuteItem::MentionsMuteItem(
 }
 
 void MentionsMuteItem::setDisabled(bool disabled) {
-	action()->setText(disabled
+	setText(disabled
 		? tr::jel_EnableMentions(tr::now)
 		: tr::jel_DisableMentions(tr::now));
 	if (_inited && disabled == _isDisabled) {
@@ -199,7 +202,7 @@ void MentionsMuteItem::setDisabled(bool disabled) {
 }
 
 void MentionsMuteItem::paintEvent(QPaintEvent *e) {
-	Painter p(this);
+	QPainter p(this);
 
 	const auto progress = _animation.value(_isDisabled ? 1. : 0.);
 	const auto color = anim::color(
@@ -282,7 +285,7 @@ void PickMuteBox(
 			return;
 		}
 		state->menu = base::make_unique_q<Ui::PopupMenu>(
-			top,
+			box,
 			st::popupMenuWithIcons);
 		state->menu->addAction(
 			tr::lng_manage_messages_ttl_after_custom(tr::now),
@@ -550,13 +553,11 @@ void FillMuteMenu(
 		auto item = base::make_unique_q<IconWithText>(
 			menu->menu(),
 			st,
-			Ui::Menu::CreateAction(
-				menu->menu().get(),
-				tr::lng_mute_menu_duration_any(
-					tr::now,
-					lt_duration,
-					Ui::FormatMuteFor(muteFor)),
-				callback),
+			tr::lng_mute_menu_duration_any(
+				tr::now,
+				lt_duration,
+				Ui::FormatMuteFor(muteFor)),
+			callback,
 			&st::menuIconMuteForAny,
 			&st::menuIconMuteForAny);
 		item->setData(Ui::FormatMuteForTiny(muteFor), iconTextPosition);

@@ -52,7 +52,7 @@ public:
 		QWidget *parent,
 		not_null<Window::SessionController*> controller,
 		not_null<PeerData*> peer,
-		HistoryItem *item,
+		MsgId messageId,
 		ID topicId);
 
 	[[nodiscard]] Main::Session &session() const;
@@ -228,7 +228,7 @@ private:
 	void updateSize();
 	void updateMinMaxIds();
 	void updateEmptyText();
-	void paintEmpty(Painter &p, not_null<const Ui::ChatStyle*> st);
+	void paintEmpty(QPainter &p, not_null<const Ui::ChatStyle*> st);
 	void addMessages(Direction direction, const std::vector<JelMessageBase> &messages);
 	Element *viewForItem(const HistoryItem *item);
 
@@ -266,7 +266,7 @@ private:
 
 	const not_null<Window::SessionController*> _controller;
 	const not_null<PeerData*> _peer;
-	HistoryItem *_item;
+	MsgId _messageId;
 	ID _topicId;
 	const not_null<History*> _history;
 	MTP::Sender _api;
@@ -278,6 +278,7 @@ private:
 	std::set<uint64> _messageIds;
 	std::map<not_null<const HistoryItem*>, not_null<Element*>> _itemsByData;
 	base::flat_map<not_null<const HistoryItem*>, TimeId> _itemDates;
+	base::flat_map<not_null<const HistoryItem*>, MsgId> _originalIds;
 	base::flat_set<FullMsgId> _animatedStickersPlayed;
 	base::flat_map<not_null<PeerData*>, Ui::PeerUserpicView> _userpics;
 	base::flat_map<not_null<PeerData*>, Ui::PeerUserpicView> _userpicsCache;

@@ -1,65 +1,64 @@
 # JellyPlugins v2
 
-Исходники новой системы подключены к клиенту. Старый путь исполнения удалён без адаптера и миграции. Нативная сборка и визуальная проверка ещё не выполнены; результаты Actions нужны до выпуска.
+GummyGram runs each plugin in a separate QuickJS process. The client owns account access, approvals and persistence. API 1 has no compatibility layer or migration path. See the [API reference](../../docs/JellyPlugins-documentation/en/api.md) for the supported surface.
 
-## Исполнение и разрешения
+## Execution and permissions
 
 ```mermaid
 flowchart LR
-  UI[Настройки и подтверждение] --> S[PluginService]
-  S --> STORE[Атомарное состояние аккаунта и плагина]
-  S --> SUP[Supervisor и watchdog]
-  SUP <--> HOST[Отдельный QuickJS host]
-  HOST --> C[Проверка метода и параметров клиентом]
-  C --> P[Режим и сохранённые правила]
+  UI[Settings and approvals] --> S[PluginService]
+  S --> STORE[Atomic account and plugin state]
+  S --> SUP[Supervisor and watchdog]
+  SUP <--> HOST[Dedicated QuickJS host]
+  HOST --> C[Client method and parameter validation]
+  C --> P[Access mode and saved rules]
   P --> UI
   P --> API[TelegramApi]
   API --> HOST
 ```
 
-- `contract.json`: единственный каталог методов и бюджетов. `generate.mjs` создаёт `sdk.d.ts`, `client/contract.generated.h` и `host/bootstrap.generated.h`. Клиент независимо проверяет запросы host.
-- `runtime.mjs`: приватный bridge, защищённые встроенные объекты, асинхронная активация, события без перекрытия. `ready` означает завершение активации; `turnComplete` служит watchdog транспорта.
-- `host/`: Qt-free C++/QuickJS executable. Использует ту же закреплённую ревизию QuickJS-ng, что клиент. Загружается исходный ESM-код, нет загрузчика внешних модулей, Node.js, Python, bytecode или quickjs-libc.
-- `client/`: проверка пакета/действия, режимов и правил; Supervisor, платформенный launcher, атомарный Store и монотонный Scheduler. Этот слой требует только Qt Core.
-- `Telegram/SourceFiles/jel/plugins/plugin_service.*`: состояние экземпляров, очередь подтверждений, расписания, лимиты и обновления. `plugin_telegram.*` выполняет проверенные Telegram-запросы.
-- `settings_plugins.cpp`: глобальный/личный режим, реальные действия, правила, JSON-настройки, код, журнал, откат и удаление.
+- `contract.json` defines methods, defaults and limits. `generate.mjs` produces `sdk.d.ts`, `client/contract.generated.h` and `host/bootstrap.generated.h`. Keep descriptions in the generator: changes to the runtime catalog affect the consent revision.
+- `runtime.mjs` owns the private bridge, frozen intrinsics, asynchronous activation and non-overlapping handlers. `ready` marks successful activation. `turnComplete` acknowledges a transport turn, not activation.
+- `host/` is a Qt-free C++ executable using the same pinned QuickJS-ng revision as the client. It loads ESM source, not bytecode. It has no external module loader, Node.js, Python or quickjs-libc.
+- `client/` uses Qt Core for package and action validation, access decisions, the platform launcher, supervisor, atomic store and monotonic scheduler.
+- `Telegram/SourceFiles/jel/plugins/plugin_service.*` manages instances, approvals, schedules, limits and updates. `plugin_telegram.*` executes approved Telegram requests.
+- `settings_plugins.cpp` presents the effective mode, declared capabilities, actual requests, rules, JSON settings, source, logs and package management actions.
 
-Режимы: спрашивать; использовать сохранённые правила; полный доступ к реализованному API клиента. Для отдельного плагина доступно наследование глобального режима. Явный сохранённый запрет действует и в полном режиме. Категории манифеста описывают намерения и не выдают права. В подтверждении отправки показаны аккаунт, адресат/ID, полный текст, уведомление и отсутствие предпросмотра ссылок. Можно разрешить один раз, запомнить точное действие либо явно разрешить разные тексты в этом чате с тем же режимом уведомления. Отказы и разрешения удаляются отдельно или вместе.
+Choose **Always ask**, **Use saved rules** or **Full access**. A plugin can inherit the global mode. Explicit denials take precedence, even in full mode. Manifest categories do not grant access. The send confirmation shows the account, recipient and ID, full text, notification behavior and disabled link previews. The user can approve once, remember the exact action, or explicitly allow different text for the same chat and notification setting. Users can remove individual rules or clear them all.
 
-Поддерживаемый API: `telegram.sendText`, `telegram.readHistory`, `schedule.every`, `schedule.cancel`, `storage.get`, `storage.set`. Локальные настройки, storage и расписания не требуют доступа к аккаунту. HTTP, файлы, пользовательские меню и формы в эту реализацию не входят.
+The six methods are `telegram.sendText`, `telegram.readHistory`, `schedule.every`, `schedule.cancel`, `storage.get` and `storage.set`. Local settings, storage and scheduling do not need access to chat data. HTTP, files, custom menus and forms are not part of this API.
 
-## Пакеты и состояние
+## Packages and state
 
-`.jelly` — JSON версии 2, строгий манифест и один ESM-бандл с default export функции активации. Top-level await, внешние импорты, нативные зависимости и архивы не поддерживаются. Установка не запускает код. Обновление и откат останавливают старый экземпляр и сбрасывают его права; код и данные переключаются одним атомарным файлом. Хранится один предыдущий снимок. SHA-256 определяет ревизию содержимого, но не удостоверяет автора.
+A `.jelly` package contains a versioned JSON manifest and one ESM bundle with a default activation export. Top-level await, external imports, native dependencies and archives are unsupported. Installation does not run code. Updates and rollbacks stop the previous instance, clear its grants and switch code and data together in one atomic record. The client retains one previous snapshot. The SHA-256 digest identifies content, not its publisher.
 
-Данные находятся в `tdata/jelly-v2/accounts/<account>/plugins` внутри рабочего каталога клиента. Лимиты аккаунта находятся отдельно в `meta`. Старые данные не импортируются. После аварийного завершения требуется ручное включение. Неизвестный исход отправки не вызывает автоматическую повторную отправку. Расписание работает, пока открыт клиент: пропущенные интервалы не догоняются пачкой, один обработчик не перекрывается сам с собой.
+State lives under `tdata/jelly-v2/accounts/<account>/plugins` in the client working directory. Account limits live separately in `meta`. The client does not import old data. After a crash, users must enable the plugin manually. A send with an unknown outcome is not retried automatically. Schedules run only while the client is open, skip missed intervals and never overlap the same handler.
 
-## Платформы и упаковка
+## Platforms and packaging
 
-| Платформа | Путь helper | Изоляция |
+| Platform | Helper location | Isolation |
 |---|---|---|
-| Windows | `jelly-runtime/jelly-plugin-host.exe` рядом с клиентом | AppContainer без capabilities, Job Object, три IPC handles |
-| Linux | `jelly-runtime/jelly-plugin-host`; пакетный fallback `libexec/gummygram` | no_new_privs, seccomp, закрытие лишних fd, ограничения ресурсов |
-| macOS | `.app/Contents/Helpers/jelly-plugin-host` | собственная подпись с единственным entitlement `com.apple.security.app-sandbox=true` |
+| Windows | `jelly-runtime/jelly-plugin-host.exe` beside the client | AppContainer with no capabilities, Job Object, three IPC handles |
+| Linux | `jelly-runtime/jelly-plugin-host` or `libexec/gummygram` for system packages | no_new_privs, seccomp, closed extra descriptors and resource limits |
+| macOS | `.app/Contents/Helpers/jelly-plugin-host` | Separately signed with only `com.apple.security.app-sandbox=true` |
 
-Host включён в CMake, portable/update-пакеты и Windows installer. Qt Qml для плагинов не требуется. Основное приложение не копируется в AppData. При недоступной изоляции запуск завершается ошибкой.
+CMake includes the helper in portable builds, updates and the Windows installer. Plugins do not require Qt Qml or a copy of the main executable in AppData. Startup fails if required isolation is unavailable.
 
-`Telegram/build/verify_jelly_runtime.py` проверяет расположение и совпадение архитектур. `sign_jelly_host.py` подписывает macOS helper отдельно от широких прав основного приложения и проверяет entitlements. Linux x86_64/aarch64 предусмотрены в seccomp; CI сейчас проверяет x86_64. Минимальные версии ОС, Store/Flatpak/AppImage и runtime-поведение подписанных релизов требуют отдельных испытаний.
+`Telegram/build/verify_jelly_runtime.py` checks paths and architectures. `sign_jelly_host.py` signs the macOS helper separately and verifies its entitlements. The Linux policy covers x86_64 and aarch64, but CI targets x86_64. Minimum OS versions, Store, Flatpak, AppImage and signed release behavior need separate validation.
 
-## Проверки
+## Verification
 
-Из каталога `jellyplugins`:
+From `jellyplugins`, run `npm run generate` only when changing SDK or runtime sources. For a clean verification, use:
 
 ```sh
 npm ci
-npm run generate
 npm run check
 npm test
 npm run pack:hello
 ```
 
-Native tests предназначены для CI, локальные правила репозитория запрещают собирать проект. Workflow `.github/workflows/jellyplugins-v2.yml` выполняет JS/TS, Python packaging tests, сборку host и Qt Core tests, реальные protocol/isolation smoke tests на Linux, Windows, Apple Silicon и Intel macOS. Он вызывается release/canary до сборок клиента; доступен ручной запуск и PR-проверка.
+The repository directs native builds to CI. `.github/workflows/jellyplugins-v2.yml` runs JS/TS, Python packaging checks, native host and Qt Core tests, and platform smoke tests on Linux, Windows and both macOS architectures. Release and canary workflows call it before client builds. Pull requests and manual runs are also supported.
 
-Core tests проверяют матрицу режимов, изменение фактических параметров, запреты, защищённые чтения, атомарные снимки, повреждённое состояние, интервалы, асинхронную готовность и внешний watchdog. `host_smoke.py` проверяет реальный native host, бюджет JS/microtasks и тестовые попытки доступа к файлам/loopback без Telegram-отправок. Проверки файла/loopback не доказывают невозможность всех обходов sandbox.
+Core tests cover access modes, parameter changes, denials, protected reads, atomic snapshots, damaged state, scheduling, asynchronous readiness and the external watchdog. `host_smoke.py` runs the native host with test fixtures and no Telegram sends. Passing these checks does not prove complete isolation.
 
-До выпуска нужны успешные Actions, ручная проверка реальной отправки/чтения, нескольких аккаунтов, сна/перезапуска, подписанных установщиков и UI при разных языках/масштабах. [План](../../docs/maintainers/jellyplugins-v2-plan.md).
+Before release, verify Actions, approved reads and sends, multiple accounts, sleep and restart, signed installers and the UI across languages and scales. See the [implementation plan](../../docs/maintainers/jellyplugins-v2-plan.md).

@@ -14,7 +14,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reactions.h"
 #include "data/data_saved_messages.h"
 #include "data/data_session.h"
-#include "data/data_user.h"
 #include "dialogs/ui/dialogs_layout.h"
 #include "dialogs/dialogs_key.h"
 #include "dialogs/dialogs_search_from_controllers.h" // SearchFromBox
@@ -33,7 +32,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/shadow.h"
-#include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
 
@@ -42,6 +40,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_helpers.h"
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+
+#include <QtGui/QPainter>
 
 namespace HistoryView {
 namespace {
@@ -54,6 +54,15 @@ using SearchRequest = Api::MessagesSearchMerged::Request;
 		return (peer->isChat() || peer->isMegagroup());
 	}
 	return false;
+}
+
+[[nodiscard]] PeerListRowId SearchRowId(
+		not_null<History*> history,
+		not_null<const HistoryItem*> item) {
+	const auto id = item->id;
+	return PeerListRowId((item->history() == history
+		? id
+		: id - ServerMaxMsgId).bare);
 }
 
 class Row final : public PeerListRow {
@@ -73,7 +82,7 @@ private:
 Row::Row(std::unique_ptr<Dialogs::FakeRow> fakeRow)
 : PeerListRow(
 	fakeRow->searchInChat().history()->peer,
-	fakeRow->item()->fullId().msg.bare)
+	SearchRowId(fakeRow->searchInChat().history(), fakeRow->item()))
 , _fakeRow(std::move(fakeRow)) {
 }
 
@@ -99,7 +108,7 @@ public:
 
 	int customRowHeight() override;
 	void customRowPaint(
-		Painter &p,
+		QPainter &p,
 		crl::time now,
 		not_null<PeerListRow*> row,
 		bool selected) override;
@@ -125,6 +134,7 @@ public:
 private:
 	const not_null<History*> _history;
 	PeerListContent *_content = nullptr;
+	size_t _processedIds = 0;
 	rpl::event_stream<FullMsgId> _showItemRequests;
 	rpl::event_stream<> _searchMoreRequests;
 	rpl::event_stream<> _resetScrollRequests;
@@ -144,7 +154,7 @@ Main::Session &ListController::session() const {
 void ListController::prepare() {
 	_history->owner().itemRemoved(
 	) | rpl::on_next([=](not_null<const HistoryItem*> item) {
-		const auto id = PeerListRowId(item->fullId().msg.bare);
+		const auto id = SearchRowId(_history, item);
 		const auto row = delegate()->peerListFindRow(id);
 		if (row && static_cast<Row*>(row)->fakeRow()->item() == item) {
 			delegate()->peerListRemoveRow(row);
@@ -162,7 +172,7 @@ int ListController::customRowHeight() {
 }
 
 void ListController::customRowPaint(
-		Painter &p,
+		QPainter &p,
 		crl::time now,
 		not_null<PeerListRow*> row,
 		bool selected) {
@@ -175,7 +185,6 @@ void ListController::customRowPaint(
 		.searchLowerText = QStringView(_query),
 		.width = outerWidth,
 		.selected = selected,
-		.paused = p.inactive(),
 		.search = true,
 	});
 }
@@ -219,6 +228,7 @@ rpl::producer<> ListController::resetScrollRequests() const {
 
 void ListController::addItems(const MessageIdsList &ids, bool clear) {
 	if (clear) {
+		_processedIds = 0;
 		_resetScrollRequests.fire({});
 		for (auto i = 0; i != delegate()->peerListFullRowsCount();) {
 			delegate()->peerListRemoveRow(delegate()->peerListRowAt(i));
@@ -227,7 +237,8 @@ void ListController::addItems(const MessageIdsList &ids, bool clear) {
 
 	const auto &owner = _history->owner();
 	const auto key = Dialogs::Key{ _history };
-	for (const auto &id : ids) {
+	for (; _processedIds < ids.size(); ++_processedIds) {
+		const auto &id = ids[_processedIds];
 		if (const auto item = owner.message(id)) {
 			const auto shared = std::make_shared<Row*>(nullptr);
 			auto row = std::make_unique<Row>(
@@ -418,7 +429,6 @@ TopBar::TopBar(
 
 	_select->setQueryChangedCallback([=](const QString &) {
 		requestSearchDelayed();
-		_queryChanges.fire({});
 	});
 
 	_select->setSubmittedCallback([=](Qt::KeyboardModifiers) {
@@ -558,7 +568,7 @@ void TopBar::refreshTags() {
 	}, _searchTags->lifetime());
 
 	parent->paintRequest() | rpl::on_next([=](const QRect &r) {
-		auto p = Painter(parent);
+		auto p = QPainter(parent);
 		p.fillRect(r, st::dialogsBg);
 		_searchTags->paint(p, position, crl::now(), false);
 	}, parent->lifetime());
@@ -595,6 +605,7 @@ void TopBar::refreshTags() {
 }
 
 void TopBar::requestSearch(bool cache) {
+	_searchTimer.cancel();
 	const auto search = SearchRequest{
 		_select->getQuery(),
 		_from.current(),
@@ -607,6 +618,7 @@ void TopBar::requestSearch(bool cache) {
 }
 
 void TopBar::requestSearchDelayed() {
+	_queryChanges.fire({});
 	// Check cached queries.
 	const auto search = SearchRequest{
 		_select->getQuery(),
@@ -675,6 +687,7 @@ public:
 	BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom);
 
 	void setTotal(int total);
+	void updateTotal(int total);
 	void setCurrent(int current);
 
 	[[nodiscard]] rpl::producer<Index> showItemRequests() const;
@@ -711,7 +724,7 @@ private:
 	base::unique_qptr<Ui::IconButton> _chooseFromUser;
 	base::unique_qptr<Ui::FlatLabel> _counter;
 
-	int _total = -1;
+	rpl::variable<int> _total = -1;
 	rpl::variable<int> _current = 0;
 };
 
@@ -779,9 +792,11 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 		p.fillRect(r, st::dialogsBg);
 	}, lifetime());
 
-	_current.value(
-	) | rpl::on_next([=](int current) {
-		const auto nextDisabled = (current <= 0) || (current >= _total);
+	rpl::combine(
+		_current.value(),
+		_total.value()
+	) | rpl::on_next([=](int current, int total) {
+		const auto nextDisabled = (current <= 0) || (current >= total);
 		const auto prevDisabled = (current <= 1);
 		_next.enabled = !nextDisabled;
 		_previous.enabled = !prevDisabled;
@@ -840,7 +855,14 @@ bool BottomBar::handleKeyPress(not_null<QKeyEvent*> e) {
 
 void BottomBar::setTotal(int total) {
 	_total = total;
-	setCurrent(total >= 0 ? 1 : 0);
+	setCurrent(total > 0 ? 1 : 0);
+}
+
+void BottomBar::updateTotal(int total) {
+	_total = total;
+	if (_current.current() > total) {
+		setCurrent(total);
+	}
 }
 
 void BottomBar::setCurrent(int current) {
@@ -848,15 +870,16 @@ void BottomBar::setCurrent(int current) {
 }
 
 void BottomBar::updateText(int current) {
-	if (_total < 0) {
+	const auto total = _total.current();
+	if (total < 0) {
 		_counter->setText(QString());
-	} else if (_total) {
+	} else if (total) {
 		_counter->setText(tr::lng_search_messages_n_of_amount(
 			tr::now,
 			lt_n,
 			QString::number(current),
 			lt_amount,
-			QString::number(_total)));
+			QString::number(total)));
 	} else {
 		_counter->setText(tr::lng_search_messages_none(tr::now));
 	}
@@ -1002,6 +1025,7 @@ ComposeSearch::Inner::Inner(
 
 	_topBar->searchRequests(
 	) | rpl::on_next([=](SearchRequest search) {
+		_pendingJump.data = {};
 		if (search.query.isEmpty()
 			&& search.tags.empty()
 			&& !_extraFilters.triggersEmptyQuerySearch()) {
@@ -1015,8 +1039,6 @@ ComposeSearch::Inner::Inner(
 		search.topMsgId = _topMsgId;
 		search.filter = _searchFilter;
 		search.extraFilters = _extraFilters;
-		_apiSearch.clear();
-
 		_list.controller->addItems({}, true);
 		_list.controller->setQuery(search.query);
 		_apiSearch.search(search);
@@ -1024,6 +1046,9 @@ ComposeSearch::Inner::Inner(
 
 	_topBar->queryChanges(
 	) | rpl::on_next([=] {
+		_apiSearch.clear();
+		_pendingJump.data = {};
+		_bottomBar->setTotal(-1);
 		hideList();
 	}, _topBar->lifetime());
 
@@ -1054,10 +1079,20 @@ ComposeSearch::Inner::Inner(
 
 	_apiSearch.nextFounds(
 	) | rpl::on_next([=] {
-		if (_pendingJump.data.token == _apiSearch.messages().nextToken) {
-			_pendingJump.jumps.fire_copy(_pendingJump.data.index);
+		const auto weak = base::make_weak(_bottomBar.get());
+		const auto &data = _apiSearch.messages();
+		_bottomBar->updateTotal(data.total);
+		if (!weak) {
+			return;
 		}
-		_list.controller->addItems(_apiSearch.messages().messages, false);
+		_list.controller->addItems(data.messages, false);
+		if (weak && _pendingJump.data.index >= 0
+			&& _pendingJump.data.token == data.nextToken) {
+			const auto jump = base::take(_pendingJump.data);
+			if (jump.index < data.total) {
+				_pendingJump.jumps.fire_copy(jump.index);
+			}
+		}
 	}, _topBar->lifetime());
 
 	rpl::merge(
@@ -1070,14 +1105,17 @@ ComposeSearch::Inner::Inner(
 		const auto &apiData = _apiSearch.messages();
 		const auto &messages = apiData.messages;
 		const auto size = int(messages.size());
-		if (index >= (size - 1) && size != apiData.total) {
-			_apiSearch.searchMore();
-		}
-		if (index >= size || index < 0) {
-			_pendingJump.data = { apiData.nextToken, index };
+		_pendingJump.data = {};
+		if (index >= size) {
+			if (index < apiData.total) {
+				_pendingJump.data = { apiData.nextToken, index };
+				_apiSearch.searchMore();
+			}
 			return;
 		}
-		_pendingJump.data = {};
+		if (index == size - 1 && size < apiData.total) {
+			_apiSearch.searchMore();
+		}
 		const auto item = _history->owner().message(messages[index]);
 		if (item) {
 			const auto weak = base::make_weak(_topBar.get());
@@ -1183,7 +1221,7 @@ ComposeSearch::Inner::Inner(
 	}));
 
 	if (!query.isEmpty()) {
-		_apiSearch.search({ query });
+		_topBar->triggerSearch();
 	}
 }
 
@@ -1198,15 +1236,27 @@ void ComposeSearch::Inner::setQuery(const QString &query) {
 }
 
 void ComposeSearch::Inner::setTopMsgId(MsgId topMsgId) {
+	if (_topMsgId == topMsgId) {
+		return;
+	}
 	if (topMsgId) {
 		_apiSearch.disableMigrated();
 	}
 	_topMsgId = topMsgId;
+	if (!_apiSearch.request().query.isEmpty()) {
+		_topBar->triggerSearch();
+	}
 }
 
 void ComposeSearch::Inner::setSearchFilter(Api::SearchFilter filter) {
+	if (_searchFilter == filter) {
+		return;
+	}
 	_searchFilter = filter;
 	_filterAllowsFrom = (filter != Api::SearchFilter::Pinned);
+	if (!_apiSearch.request().query.isEmpty()) {
+		_topBar->triggerSearch();
+	}
 }
 
 void ComposeSearch::Inner::setCalendarChat(const Dialogs::Key &chat) {

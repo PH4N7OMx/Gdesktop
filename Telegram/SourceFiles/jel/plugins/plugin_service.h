@@ -65,7 +65,7 @@ public:
 	[[nodiscard]] bool clearRules(const QString &id, const QString &digest, QString &error);
 	[[nodiscard]] bool removeRule(const QString &id, const QString &digest, const QJsonObject &rule, QString &error);
 	[[nodiscard]] bool approve(const QString &token, ApprovalChoice choice, QString &error);
-	[[nodiscard]] bool install(const QByteArray &data, QString &error);
+	[[nodiscard]] bool install(const QByteArray &data, const QString &previousDigest, QString &error);
 	[[nodiscard]] bool enable(const QString &id, const QString &digest, QString &error);
 	[[nodiscard]] bool disable(const QString &id, QString &error);
 	[[nodiscard]] bool configure(const QString &id, const QString &digest, const QJsonObject &settings, QString &error);

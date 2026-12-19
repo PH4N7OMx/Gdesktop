@@ -29,7 +29,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "storage/storage_account.h"
 #include "ui/layers/show.h"
-#include "ui/text/text_utilities.h"
 
 // GummyGram includes
 #include "jel/jel_settings.h"
@@ -199,6 +198,16 @@ Stories::Stories(not_null<Session*> owner)
 , _incrementViewsTimer([=] { sendIncrementViewsRequests(); })
 , _pollingTimer([=] { sendPollingRequests(); })
 , _pollingViewsTimer([=] { sendPollingViewsRequests(); }) {
+	JelSettings::sendReadStoriesValue(
+		&session()
+	) | rpl::on_next([=](bool enabled) {
+		if (!enabled) {
+			_markReadTimer.cancel();
+			_incrementViewsTimer.cancel();
+			_markReadPending.clear();
+			_incrementViewsPending.clear();
+		}
+	}, _lifetime);
 	_viewedSelfTill = session().local().readPref<QByteArray>(
 		kViewedSelfTillPref).toInt();
 	crl::on_main(this, [=] {

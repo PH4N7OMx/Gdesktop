@@ -95,7 +95,7 @@ object_ptr<Window::SectionWidget> SectionMemento::createWidget(
 	if (column == Window::Column::Third) {
 		return nullptr;
 	}
-	auto result = object_ptr<Widget>(parent, controller, _peer, _item, _topicId);
+	auto result = object_ptr<Widget>(parent, controller, _peer, _messageId, _topicId);
 	result->setInternalState(geometry, this);
 	return result;
 }
@@ -288,13 +288,13 @@ Widget::Widget(
 	QWidget *parent,
 	not_null<Window::SessionController*> controller,
 	not_null<PeerData*> peer,
-	HistoryItem *item,
+	MsgId messageId,
 	ID topicId)
 	: Window::SectionWidget(parent, controller, rpl::single<PeerData*>(peer)),
 	  _scroll(this, st::historyScroll, false),
-	  _fixedBar(this, controller, peer, !item),
+	  _fixedBar(this, controller, peer, !messageId),
 	  _fixedBarShadow(this),
-	  _item(item),
+	  _messageId(messageId),
 	  _topicId(topicId) {
 	_fixedBar->move(0, 0);
 	_fixedBar->resizeToWidth(width());
@@ -317,7 +317,7 @@ Widget::Widget(
 							 },
 							 lifetime());
 
-	_inner = _scroll->setOwnedWidget(object_ptr<InnerWidget>(this, controller, peer, item, topicId));
+	_inner = _scroll->setOwnedWidget(object_ptr<InnerWidget>(this, controller, peer, messageId, topicId));
 	_inner->scrollToSignal(
 	) | rpl::on_next([=](int top)
 							 {
@@ -373,7 +373,8 @@ bool Widget::showInternal(
 	not_null<Window::SectionMemento*> memento,
 	const Window::SectionShow &params) {
 	if (auto logMemento = dynamic_cast<SectionMemento*>(memento.get())) {
-		if (logMemento->getPeer() == channel()) {
+		if (logMemento->getPeer() == channel()
+			&& logMemento->matches(_messageId, _topicId)) {
 			restoreState(logMemento);
 			return true;
 		}
@@ -404,7 +405,7 @@ void Widget::setupShortcuts() {
 }
 
 std::shared_ptr<Window::SectionMemento> Widget::createMemento() {
-	auto result = std::make_shared<SectionMemento>(channel(), _item, _topicId);
+	auto result = std::make_shared<SectionMemento>(channel(), _messageId, _topicId);
 	saveState(result.get());
 	return result;
 }

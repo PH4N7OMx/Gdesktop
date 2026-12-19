@@ -1,4 +1,5 @@
 {
   "extends": "../tsconfig.json",
-  "include": ["sdk.d.ts", "examples/**/*.ts"]
+  "compilerOptions": { "skipLibCheck": false },
+  "include": ["sdk.d.ts", "examples/**/*.ts", "tests/sdk.test.ts"]
 }

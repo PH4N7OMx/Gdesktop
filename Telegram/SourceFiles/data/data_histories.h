@@ -58,7 +58,10 @@ public:
 	void unloadAll();
 	void clearAll();
 
-	void readInbox(not_null<History*> history);
+	enum class ReadMode { Automatic, Local, Server };
+	void readInbox(
+		not_null<History*> history,
+		ReadMode mode = ReadMode::Automatic);
 	void readInboxTill(not_null<HistoryItem*> item);
 	void readInboxTill(not_null<History*> history, MsgId tillId);
 	void readInboxOnNewMessage(not_null<HistoryItem*> item);
@@ -78,6 +81,7 @@ public:
 		not_null<History*> history,
 		Fn<void()> callback = nullptr);
 	void dialogEntryApplied(not_null<History*> history);
+	[[nodiscard]] bool dialogEntryQueued(not_null<History*> history) const;
 	void changeDialogUnreadMark(not_null<History*> history, bool unread);
 	void changeSublistUnreadMark(
 		not_null<Data::SavedSublist*> sublist,
@@ -201,7 +205,11 @@ private:
 		}
 	}
 
-	void readInboxTill(not_null<History*> history, MsgId tillId, bool force);
+	void readInboxTill(
+		not_null<History*> history,
+		MsgId tillId,
+		bool force,
+		ReadMode mode = ReadMode::Automatic);
 	void readShownTill(
 		not_null<HistoryItem*> shown,
 		MsgId tillId,
@@ -236,6 +244,7 @@ private:
 	base::flat_map<int, not_null<History*>> _historyByRequest;
 	int _requestAutoincrement = 0;
 	base::Timer _readRequestsTimer;
+	rpl::lifetime _readSettingsLifetime;
 
 	base::flat_set<not_null<Data::Folder*>> _dialogFolderRequests;
 	base::flat_map<

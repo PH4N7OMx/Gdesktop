@@ -155,6 +155,13 @@ MTPInputMedia WebPageForMTP(
 Histories::Histories(not_null<Session*> owner)
 : _owner(owner)
 , _readRequestsTimer([=] { sendReadRequests(); }) {
+	JelSettings::sendReadMessagesValue(
+		&session()
+	) | rpl::skip(1) | rpl::on_next([=](bool enabled) {
+		if (!enabled) {
+			sendReadRequests();
+		}
+	}, _readSettingsLifetime);
 }
 
 Session &Histories::owner() const {
@@ -192,23 +199,27 @@ void Histories::clearAll() {
 	_map.clear();
 }
 
-void Histories::readInbox(not_null<History*> history) {
+void Histories::readInbox(not_null<History*> history, ReadMode mode) {
 	DEBUG_LOG(("Reading: readInbox called."));
+	if (mode == ReadMode::Automatic
+		&& !JelSettings::ghost(&session()).sendReadMessages()) {
+		mode = ReadMode::Local;
+	}
 	if (history->lastServerMessageKnown()) {
 		const auto last = history->lastServerMessage();
 		DEBUG_LOG(("Reading: last known, reading till %1."
 			).arg(last ? last->id.bare : 0));
-		readInboxTill(history, last ? last->id : 0);
+		readInboxTill(history, last ? last->id : 0, false, mode);
 		return;
 	} else if (history->loadedAtBottom()) {
 		if (const auto lastId = history->maxMsgId()) {
 			DEBUG_LOG(("Reading: loaded at bottom, maxMsgId %1."
 				).arg(lastId.bare));
-			readInboxTill(history, lastId);
+			readInboxTill(history, lastId, false, mode);
 			return;
 		} else if (history->loadedAtTop()) {
 			DEBUG_LOG(("Reading: loaded at bottom, loaded at top."));
-			readInboxTill(history, 0);
+			readInboxTill(history, 0, false, mode);
 			return;
 		}
 		DEBUG_LOG(("Reading: loaded at bottom, but requesting entry."));
@@ -219,7 +230,7 @@ void Histories::readInbox(not_null<History*> history) {
 		const auto last = history->lastServerMessage();
 		DEBUG_LOG(("Reading: got entry, reading till %1."
 			).arg(last ? last->id.bare : 0));
-		readInboxTill(history, last ? last->id : 0);
+		readInboxTill(history, last ? last->id : 0, false, mode);
 	});
 }
 
@@ -269,7 +280,8 @@ void Histories::readInboxTill(not_null<History*> history, MsgId tillId) {
 void Histories::readInboxTill(
 		not_null<History*> history,
 		MsgId tillId,
-		bool force) {
+		bool force,
+		ReadMode mode) {
 	Expects(IsServerMsgId(tillId) || (!tillId && !force));
 
 	DEBUG_LOG(("Reading: readInboxTill %1, force %2."
@@ -295,6 +307,12 @@ void Histories::readInboxTill(
 
 	Core::App().notifications().clearIncomingFromHistory(history);
 
+	const auto local = (mode == ReadMode::Local)
+		|| (mode == ReadMode::Automatic
+			&& !JelSettings::ghost(&session()).sendReadMessages());
+	if (local && history->unreadMark()) {
+		history->setUnreadMark(false);
+	}
 	const auto needsRequest = history->readInboxTillNeedsRequest(tillId);
 	if (!needsRequest && !force) {
 		DEBUG_LOG(("Reading: readInboxTill finish 1."));
@@ -303,7 +321,24 @@ void Histories::readInboxTill(
 		DEBUG_LOG(("Reading: readInboxTill finish 2."));
 		return;
 	}
+	if (local) {
+		const auto remaining = history->countStillUnreadLocal(tillId);
+		history->setInboxReadTill(tillId);
+		if (remaining) {
+			history->setUnreadCount(*remaining);
+		}
+		history->updateChatListEntry();
+		return;
+	}
 	const auto maybeState = lookup(history);
+	if (mode == ReadMode::Server && IsServerMsgId(tillId)
+		&& (!maybeState || maybeState->sentReadTill < tillId)) {
+		auto &state = maybeState ? *maybeState : _states[history];
+		state.willReadTill = std::max(state.willReadTill, tillId);
+		sendReadRequest(history, state);
+		history->setInboxReadTill(tillId);
+		return;
+	}
 	if (maybeState && maybeState->sentReadTill >= tillId) {
 		DEBUG_LOG(("Reading: readInboxTill finish 3 with %1."
 			).arg(maybeState->sentReadTill.bare));
@@ -524,6 +559,10 @@ void Histories::dialogEntryApplied(not_null<History*> history) {
 		history->setInboxReadTill(base::take(state->sentReadTill));
 		checkEmptyState(history);
 	}
+}
+
+bool Histories::dialogEntryQueued(not_null<History*> history) const {
+	return _dialogRequestsPending.contains(history);
 }
 
 void Histories::applyPeerDialogs(const MTPmessages_PeerDialogs &dialogs) {
@@ -1051,6 +1090,7 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 			if (item->isDeleted()) {
 				JelMessages::removeDeletedMessage(item);
 			} else if (item->isRegular()) {
+				history->rememberDeletedMessage(itemId.msg);
 				idsByPeer[history].push_back(MTP_int(itemId.msg));
 			}
 		}

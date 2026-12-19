@@ -7,10 +7,9 @@
 
 #include "jel/features/streamer_mode/streamer_mode.h"
 
+#include "core/version.h"
 #include "jel/jel_settings.h"
 #include "jel/features/streamer_mode/platform/platform_streamer_mode.h"
-#include "core/application.h"
-#include "window/window_controller.h"
 
 #include <QtCore/QVariant>
 #include <QtWidgets/QApplication>
@@ -22,47 +21,56 @@ bool isEnabled() {
 	return JelSettings::getInstance().streamerMode();
 }
 
-namespace {
-
-constexpr auto kHiddenProperty = "JelStreamerModeHidden";
-
-[[nodiscard]] bool IsWindowCaptureExcluded(not_null<QWidget*> widget) {
-	return widget->property(kHiddenProperty).toBool();
+rpl::producer<QString> windowTitle(rpl::producer<QString> title) {
+	return rpl::combine(
+		std::move(title),
+		JelSettings::getInstance().streamerModeValue()
+	) | rpl::map([](const QString &text, bool streaming) {
+		return streaming ? AppName.utf16() : text;
+	}) | rpl::distinct_until_changed();
 }
 
-void SetWindowCaptureExcluded(QWidget *widget, bool excluded) {
-	const auto window = widget->window();
-	Platform::SetWindowCaptureExcluded(window, excluded);
-	window->setProperty(kHiddenProperty, excluded);
+namespace {
+
+constexpr auto kStreamReason = "JelStreamerModeHidden";
+constexpr auto kContentReason = "JelProtectedContent";
+
+void ApplyWindow(not_null<QWidget*> window, bool streaming) {
+	if (!window->internalWinId()) {
+		return;
+	}
+	const auto content = window->property(kContentReason).toBool();
+	Platform::SetWindowCaptureExcluded(window, streaming || content);
+	if (window->property(kStreamReason).toBool() != streaming) {
+		window->setProperty(kStreamReason, streaming);
+	}
 }
 
 } // namespace
 
 void apply(bool enabled) {
-	Core::App().enumerateWindows([=](not_null<Window::Controller*> window) {
-		SetWindowCaptureExcluded(window->widget(), enabled);
-	});
-	for (const auto widget : QApplication::topLevelWidgets()) {
-		if (!widget->windowHandle()) {
-			continue;
-		}
-		if (enabled) {
-			if (widget->isVisible()
-				&& !IsWindowCaptureExcluded(widget)) {
-				SetWindowCaptureExcluded(widget, true);
-			}
-		} else if (IsWindowCaptureExcluded(widget)) {
-			SetWindowCaptureExcluded(widget, false);
+	for (const auto window : QApplication::topLevelWidgets()) {
+		if (enabled || window->property(kStreamReason).toBool()) {
+			ApplyWindow(window, enabled);
 		}
 	}
 }
 
 void hideWidgetWindow(QWidget *widget) {
-	SetWindowCaptureExcluded(widget, true);
+	ApplyWindow(widget->window(), true);
 }
 
-void showWidgetWindow(QWidget *widget) {
-	SetWindowCaptureExcluded(widget, false);
+void refreshWindow(QWidget *window) {
+	const auto streaming = isEnabled();
+	if (streaming || window->property(kStreamReason).toBool()
+		|| window->property(kContentReason).toBool()) {
+		ApplyWindow(window, streaming);
+	}
+}
+
+void setContentProtection(QWidget *window, bool protectedContent) {
+	window->setProperty(kContentReason, protectedContent);
+	ApplyWindow(window, isEnabled());
 }
 
 } // namespace JelFeatures::StreamerMode

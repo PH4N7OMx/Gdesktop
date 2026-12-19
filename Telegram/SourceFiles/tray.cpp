@@ -11,10 +11,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/core_settings.h"
 #include "core/version.h"
 #include "lang/lang_keys.h"
+#include "main/main_domain.h"
 #include "platform/platform_notifications_manager.h"
 #include "platform/platform_specific.h"
 #include "tray_accounts_menu.h"
 
+#include <QtCore/QTimer>
 #include <QtWidgets/QApplication>
 
 // GummyGram includes
@@ -64,6 +66,11 @@ void Tray::create() {
 	Core::App().passcodeLockChanges(
 	) | rpl::on_next([=] {
 		rebuildMenu();
+	}, _tray.lifetime());
+
+	JelSettings::getInstance().streamerModeChanges(
+	) | rpl::on_next([=] {
+		QTimer::singleShot(0, &Core::App(), [=] { rebuildMenu(); });
 	}, _tray.lifetime());
 
 	TrayAccountsMenu::SetupChangesSubscription(
@@ -117,11 +124,15 @@ void Tray::rebuildMenu() {
 	const auto &settings = JelSettings::getInstance();
 
 	if (settings.showGhostToggleInTray()) {
-		auto ghostActiveChanges = JelSettings::getInstance().useGlobalGhostModeValue()
-			| rpl::map([](bool) {
-				return JelSettings::ghost().ghostModeActiveValue();
-			})
-			| rpl::flatten_latest();
+		auto ghostActiveChanges = rpl::combine(
+			settings.useGlobalGhostModeValue(),
+			Core::App().domain().activeSessionValue()
+		) | rpl::map([](bool, Main::Session *session) -> rpl::producer<bool> {
+			if (session) {
+				return JelSettings::ghost(session).ghostModeActiveValue();
+			}
+			return rpl::single(false);
+		}) | rpl::flatten_latest();
 
 		auto turnGhostModeText = rpl::combine(
 			_textUpdates.events_starting_with({}),
@@ -135,8 +146,10 @@ void Tray::rebuildMenu() {
 			std::move(turnGhostModeText),
 			[=]
 			{
-				auto &ghost = JelSettings::ghost();
-				ghost.setGhostModeEnabled(!ghost.isGhostModeActive());
+				if (const auto session = Core::App().maybePrimarySession()) {
+					auto &ghost = JelSettings::ghost(session);
+					ghost.setGhostModeEnabled(!ghost.isGhostModeActive());
+				}
 			});
 	}
 
@@ -165,7 +178,9 @@ void Tray::rebuildMenu() {
 	});
 	_tray.addAction(std::move(quitText), [] { Core::Quit(); });
 
-	TrayAccountsMenu::Fill(_tray);
+	if (!settings.streamerMode()) {
+		TrayAccountsMenu::Fill(_tray);
+	}
 
 	updateMenuText();
 }

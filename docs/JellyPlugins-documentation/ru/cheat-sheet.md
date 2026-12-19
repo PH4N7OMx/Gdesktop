@@ -1,14 +1,14 @@
 # Шпаргалка API
 
-| API | Parameters | Result |
+| Метод | Параметры | Результат |
 |---|---|---|
-| `api.telegram.sendText` | `{ chatId: string, text: string, silent?: boolean }` | `{ messageId: string }` |
-| `api.telegram.readHistory` | `{ chatId: string, limit?: number }` | `[{ id: string, text: string }]` |
+| `api.telegram.sendText` | `{ chatId: string, text: string, silent?: boolean }` | `Promise<SendTextResult>` |
+| `api.telegram.readHistory` | `{ chatId: string, limit?: number }` | `Promise<ReadHistoryResult>` |
 | `api.schedule.every` | `(id, seconds, handler, options?)` | `Promise<void>` |
 | `api.schedule.cancel` | `(id)` | `Promise<void>` |
-| `api.storage.get` | `(key)` | JSON or `null` |
-| `api.storage.set` | `(key, value)` | `boolean` |
+| `api.storage.get` | `(key)` | `Promise<JsonValue>` (нет ключа — `null`) |
+| `api.storage.set` | `(key, value)` | `Promise<boolean>` |
 | `api.log.info / error` | `(message)` | `void` |
-| `api.settings` | Readonly JSON object | Current settings |
+| `api.settings` | Свойство | Снимок настроек только для чтения |
 
 Ограничения — в [API](api.md), правила доступа — в [разрешениях](security.md). Типы `jellyplugins/v2/sdk.d.ts` генерируются из `contract.json`. Обрабатывай отказ пользователя и `OUTCOME_UNKNOWN`; неизвестный исход отправки нельзя автоматически повторять.

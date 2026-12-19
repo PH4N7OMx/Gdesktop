@@ -308,7 +308,7 @@ void AddGummyGramActions(PeerData *peerData,
 						if (const auto window = sessionController->session().tryResolveWindow()) {
 							window->showSection(std::make_shared<MessageHistory::SectionMemento>(
 								peerData,
-								nullptr,
+								MsgId(),
 								topicId));
 						}
 					},
@@ -488,29 +488,20 @@ void AddDeleteOwnMessagesAction(PeerData *peerData,
 }
 
 void AddHistoryAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
-	if (item->hideEditedBadge()) {
+	if (!item || !item->isRegular() || !JelMessages::hasRevisions(item)) {
 		return;
 	}
 
-	const auto edited = item->Get<HistoryMessageEdited>();
-	if (!edited) {
-		return;
-	}
-
-	const auto has = JelMessages::hasRevisions(item);
-	if (!has) {
-		return;
-	}
-
+	const auto peer = item->history()->peer;
+	const auto messageId = item->id;
 	menu->addAction(
 		tr::jel_EditsHistoryMenuText(tr::now),
-		[=]
-		{
-			if (const auto window = item->history()->session().tryResolveWindow()) {
+		crl::guard(&peer->session(), [=] {
+			if (const auto window = peer->session().tryResolveWindow()) {
 				window->showSection(
-					std::make_shared<MessageHistory::SectionMemento>(item->history()->peer, item, 0));
+					std::make_shared<MessageHistory::SectionMemento>(peer, messageId, 0));
 			}
-		},
+		}),
 		&st::jelEditsHistoryIcon);
 }
 

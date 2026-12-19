@@ -4,7 +4,9 @@
 
 [ English | [Русский](README-RU.md) ]
 
-**GummyGram** is an actively maintained fork of [GummyGram Desktop](https://github.com/AyuGram/AyuGramDesktop), packed with new features, quality-of-life enhancements, updated translations, and bug fixes.
+**GummyGram** is a desktop Telegram client based on [AyuGram Desktop](https://github.com/AyuGram/AyuGramDesktop). Development of [our previous fork](https://github.com/PH4N7OMx/AyuGramDesktop) continues here.
+
+[What's new in 7.5.3](docs/releases/7.5.3.md) · [Build status](https://github.com/PH4N7OMx/Gdesktop/actions/workflows/release.yml)
 
 📢 **Official Telegram Channel:** [@GummyDesktop](https://t.me/GummyDesktop)
 
@@ -14,9 +16,10 @@
 
 ## ✨ Features
 
-- 🧩 **JellyPlugins:** TypeScript/JavaScript SDK, scoped permissions, automation, and a Windows sandbox. [Developer documentation](https://jellygram.gitbook.io/jelly-plugins/).
+- 🧩 **JellyPlugins v2:** Write TypeScript or JavaScript plugins with scheduled actions, local storage and per-plugin access rules. [SDK and examples](jellyplugins/README.md) · [Developer documentation](https://jellygram.gitbook.io/jelly-plugins/).
 - 👻 **Flexible Ghost Mode:** Granular control over read receipts, typing status, online packets, and scheduled messages.
-- 💾 **Message History & Anti-Recall:** Save deleted messages and message edit histories locally.
+- **Search and chat history:** Filter by sender, date and media type, browse oldest first and collapse repeated messages.
+- **Local archive:** Review deleted messages and earlier edits, including available article content. Media references do not guarantee offline copies.
 - 💎 **Local Telegram Premium:** Unlock local client-side premium features and perks.
 - 🎨 **Appearance & UI Customization:** Adjustable avatar corners, message bubble radii, custom fonts, compact menus, and more.
 - 🎥 **Streamer Mode:** Hide sensitive personal info, phone numbers, and IDs during screensharing and streaming.
@@ -46,7 +49,7 @@ Official prebuilt binaries and updates for **GummyGram** are available exclusive
 
 ## 🤝 Credits & Acknowledgements
 
-- **Original Base:** [GummyGram](https://github.com/AyuGram/AyuGramDesktop) by [@Radolyn](https://github.com/Radolyn)
+- **Original Base:** [AyuGram](https://github.com/AyuGram/AyuGramDesktop) by [@Radolyn](https://github.com/Radolyn)
 - **Telegram Clients:**
   - [Telegram Desktop](https://github.com/telegramdesktop/tdesktop)
   - [Kotatogram](https://github.com/kotatogram/kotatogram-desktop)

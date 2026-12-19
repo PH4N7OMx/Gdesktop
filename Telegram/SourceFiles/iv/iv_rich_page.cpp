@@ -3092,6 +3092,7 @@ std::shared_ptr<const RichPage> ParseRichPage(
 		context.quote = &recorder.emplace();
 	}
 	const auto &data = message.data();
+	result->original.message = message;
 	result->rtl = data.is_rtl();
 	result->part = data.is_part();
 	for (const auto &photo : data.vphotos().v) {

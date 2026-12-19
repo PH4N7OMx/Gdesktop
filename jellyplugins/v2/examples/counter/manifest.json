@@ -1,0 +1,8 @@
+{
+  "id": "jelly.counter",
+  "name": "Local counter",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "description": "Count scheduled runs locally. No Telegram messages are read or sent.",
+  "capabilities": ["storage", "schedule"]
+}

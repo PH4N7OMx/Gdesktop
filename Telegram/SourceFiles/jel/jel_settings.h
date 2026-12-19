@@ -94,11 +94,22 @@ class GhostModeAccountSettings {
 public:
 	GhostModeAccountSettings();
 
-	[[nodiscard]] bool sendReadMessages() const { return _sendReadMessages.current(); }
-	[[nodiscard]] bool sendReadStories() const { return _sendReadStories.current(); }
-	[[nodiscard]] bool sendOnlinePackets() const { return _sendOnlinePackets.current(); }
-	[[nodiscard]] bool sendUploadProgress() const { return _sendUploadProgress.current(); }
-	[[nodiscard]] bool sendOfflinePacketAfterOnline() const { return _sendOfflinePacketAfterOnline.current(); }
+	[[nodiscard]] bool sendReadMessages() const {
+		return _sendReadMessages.current() && (!_storyGhost.current() || sendReadMessagesLocked());
+	}
+	[[nodiscard]] bool sendReadStories() const {
+		return _sendReadStories.current() && (!_storyGhost.current() || sendReadStoriesLocked());
+	}
+	[[nodiscard]] bool sendOnlinePackets() const {
+		return _sendOnlinePackets.current() && (!_storyGhost.current() || sendOnlinePacketsLocked());
+	}
+	[[nodiscard]] bool sendUploadProgress() const {
+		return _sendUploadProgress.current() && (!_storyGhost.current() || sendUploadProgressLocked());
+	}
+	[[nodiscard]] bool sendOfflinePacketAfterOnline() const {
+		return _sendOfflinePacketAfterOnline.current()
+			|| (_storyGhost.current() && !sendOfflinePacketAfterOnlineLocked());
+	}
 	[[nodiscard]] bool markReadAfterAction() const { return _markReadAfterAction.current(); }
 	[[nodiscard]] bool useScheduledMessages() const { return _useScheduledMessages.current(); }
 	[[nodiscard]] SendWithoutSoundOption sendWithoutSound() const { return _sendWithoutSound.current(); }
@@ -130,12 +141,9 @@ public:
 	void setSendUploadProgressLocked(bool val);
 	void setSendOfflinePacketAfterOnlineLocked(bool val);
 
-	[[nodiscard]] rpl::producer<bool> sendReadMessagesValue() const { return _sendReadMessages.value(); }
-	[[nodiscard]] rpl::producer<bool> sendReadMessagesChanges() const { return _sendReadMessages.changes(); }
-	[[nodiscard]] rpl::producer<bool> sendReadStoriesValue() const { return _sendReadStories.value(); }
-	[[nodiscard]] rpl::producer<bool> sendReadStoriesChanges() const { return _sendReadStories.changes(); }
-	[[nodiscard]] rpl::producer<bool> sendOnlinePacketsValue() const { return _sendOnlinePackets.value(); }
-	[[nodiscard]] rpl::producer<bool> sendOnlinePacketsChanges() const { return _sendOnlinePackets.changes(); }
+	[[nodiscard]] rpl::producer<bool> sendReadMessagesValue() const;
+	[[nodiscard]] rpl::producer<bool> sendReadStoriesValue() const;
+	[[nodiscard]] rpl::producer<bool> sendOnlinePacketsValue() const;
 	[[nodiscard]] rpl::producer<bool> sendUploadProgressValue() const { return _sendUploadProgress.value(); }
 	[[nodiscard]] rpl::producer<bool> sendUploadProgressChanges() const { return _sendUploadProgress.changes(); }
 	[[nodiscard]] rpl::producer<bool> sendOfflinePacketAfterOnlineValue() const { return _sendOfflinePacketAfterOnline.value(); }
@@ -178,12 +186,14 @@ private:
 	rpl::variable<SendWithoutSoundOption> _sendWithoutSound = SendWithoutSoundOption::Never;
 	rpl::variable<bool> _suggestGhostModeBeforeViewingStory = true;
 	rpl::variable<bool> _ghostModeActive = false;
+	rpl::variable<bool> _storyGhost = false;
 
 	rpl::variable<bool> _sendReadMessagesLocked = false;
 	rpl::variable<bool> _sendReadStoriesLocked = false;
 	rpl::variable<bool> _sendOnlinePacketsLocked = false;
 	rpl::variable<bool> _sendUploadProgressLocked = false;
 	rpl::variable<bool> _sendOfflinePacketAfterOnlineLocked = false;
+	rpl::lifetime _lifetime;
 };
 
 void to_json(nlohmann::json &j, const GhostModeAccountSettings &s);
@@ -261,6 +271,14 @@ public:
 	[[nodiscard]] static GhostModeAccountSettings &ghost(not_null<Main::Session*> session);
 	[[nodiscard]] static GhostModeAccountSettings &ghost(uint64 userId);
 	[[nodiscard]] static GhostModeAccountSettings &ghost();
+	[[nodiscard]] static rpl::producer<bool> sendReadMessagesValue(
+		not_null<Main::Session*> session);
+	[[nodiscard]] static rpl::producer<bool> sendReadStoriesValue(
+		not_null<Main::Session*> session);
+	[[nodiscard]] static rpl::producer<bool> sendOnlinePacketsValue(
+		not_null<Main::Session*> session);
+	void beginStoryGhost(not_null<Main::Session*> session);
+	void endStoryGhost(Main::Session *session);
 
 	[[nodiscard]] bool useGlobalGhostMode() const { return _useGlobalGhostMode.current(); }
 	void setUseGlobalGhostMode(bool val);
@@ -663,6 +681,7 @@ private:
 	void expireMentionsMutes();
 
 	[[nodiscard]] uint64 getOverriddenGhostUserId(uint64 userId) const { return _useGlobalGhostMode.current() ? 0 : userId; }
+	[[nodiscard]] GhostModeAccountSettings &ghostForId(uint64 id);
 
 	rpl::variable<bool> _streamerModeEnabled = false;
 	rpl::variable<bool> _saveDeletedMessages = true;
@@ -763,6 +782,7 @@ private:
 	rpl::variable<bool> _channelPromoShown = false;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
+	uint64 _storyGhostUserId = 0;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;
 
 	MessageShotSettings _messageShotSettings;

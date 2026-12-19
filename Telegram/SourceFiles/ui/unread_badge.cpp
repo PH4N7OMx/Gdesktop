@@ -11,7 +11,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_emoji_statuses.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
-#include "data/data_user.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/text/text_custom_emoji.h"
@@ -118,6 +117,20 @@ bool ScaledBotVerifiedEmoji::readyInDefaultState() {
 	return !_frame.isNull() || _wrapped->ready();
 }
 
+[[nodiscard]] std::optional<TextBadgeType> ChooseTextBadge(
+		const PeerBadge::Descriptor &descriptor) {
+	const auto peer = descriptor.peer;
+	if (descriptor.scam) {
+		if (const auto type = WarningBadgeType(peer, descriptor.spam)) {
+			return type;
+		}
+	}
+	if (descriptor.direct && peer->isMonoforum()) {
+		return TextBadgeType::Direct;
+	}
+	return std::nullopt;
+}
+
 } // namespace
 
 std::unique_ptr<Text::CustomEmoji> CreateBotVerifiedEmoji(
@@ -180,11 +193,25 @@ void UnreadBadge::paintEvent(QPaintEvent *e) {
 		unreadSt);
 }
 
+std::optional<TextBadgeType> WarningBadgeType(
+		not_null<PeerData*> peer,
+		bool spam) {
+	if (spam) {
+		return TextBadgeType::Spam;
+	} else if (peer->isScam()) {
+		return TextBadgeType::Scam;
+	} else if (peer->isFake()) {
+		return TextBadgeType::Fake;
+	}
+	return std::nullopt;
+}
+
 QString TextBadgeText(TextBadgeType type) {
 	switch (type) {
 	case TextBadgeType::Fake: return tr::lng_fake_badge(tr::now);
 	case TextBadgeType::Scam: return tr::lng_scam_badge(tr::now);
 	case TextBadgeType::Direct: return tr::lng_direct_badge(tr::now);
+	case TextBadgeType::Spam: return tr::lng_spam_badge(tr::now);
 	}
 	Unexpected("Type in TextBadgeText.");
 }
@@ -202,13 +229,13 @@ QSize TextBadgeSize(TextBadgeType type) {
 }
 
 void DrawTextBadge(
-		Painter &p,
+		QPainter &p,
 		QRect rect,
 		int outerWidth,
 		const style::color &color,
 		const QString &phrase,
 		int phraseWidth) {
-	PainterHighQualityEnabler hq(p);
+	auto hq = PainterHighQualityEnabler(p);
 	auto pen = color->p;
 	pen.setWidth(st::lineWidth);
 	p.setPen(pen);
@@ -225,7 +252,8 @@ void DrawTextBadge(
 			Qt::AlignCenter,
 			phrase);
 	} else {
-		p.drawTextLeft(
+		Ui::DrawTextLeft(
+			p,
 			rect.x() + st::dialogsScamPadding.left(),
 			rect.y() + st::dialogsScamPadding.top(),
 			outerWidth,
@@ -236,7 +264,7 @@ void DrawTextBadge(
 
 void DrawTextBadge(
 		TextBadgeType type,
-		Painter &p,
+		QPainter &p,
 		QRect rect,
 		int outerWidth,
 		const style::color &color) {
@@ -254,19 +282,18 @@ PeerBadge::PeerBadge() = default;
 
 PeerBadge::~PeerBadge() = default;
 
-int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
+int PeerBadge::drawGetWidth(QPainter &p, Descriptor &&descriptor) {
 	Expects(descriptor.customEmojiRepaint != nullptr);
 
 	const auto &settings = JelSettings::getInstance();
 	const auto hidePremiumStatuses = settings.hidePremiumStatuses();
 
 	const auto peer = descriptor.peer;
-	if ((descriptor.scam && (peer->isScam() || peer->isFake()))
-		|| (descriptor.direct && peer->isMonoforum())) {
+	if (const auto type = ChooseTextBadge(descriptor)) {
 		if (_emojiStatus) {
 			_emojiStatus->painted = false;
 		}
-		return drawTextBadge(p, descriptor);
+		return drawTextBadge(p, descriptor, *type);
 	}
 	const auto verifyCheck = descriptor.verified && peer->isVerified();
 	const auto premiumMark = descriptor.premium
@@ -385,15 +412,10 @@ int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
 	return 0;
 }
 
-int PeerBadge::drawTextBadge(Painter &p, const Descriptor &descriptor) {
-	const auto type = [&] {
-		if (descriptor.peer->isScam()) {
-			return TextBadgeType::Scam;
-		} else if (descriptor.peer->isFake()) {
-			return TextBadgeType::Fake;
-		}
-		return TextBadgeType::Direct;
-	}();
+int PeerBadge::drawTextBadge(
+		QPainter &p,
+		const Descriptor &descriptor,
+		TextBadgeType type) {
 	const auto phrase = TextBadgeText(type);
 	const auto phraseWidth = st::dialogsScamFont->width(phrase);
 	const auto width = st::dialogsScamPadding.left()
@@ -423,7 +445,7 @@ int PeerBadge::drawTextBadge(Painter &p, const Descriptor &descriptor) {
 	return st::dialogsScamSkip + width;
 }
 
-int PeerBadge::drawVerifyCheck(Painter &p, const Descriptor &descriptor) {
+int PeerBadge::drawVerifyCheck(QPainter &p, const Descriptor &descriptor) {
 	const auto iconw = descriptor.verified->width();
 	const auto rectForName = descriptor.rectForName;
 	const auto nameWidth = descriptor.nameWidth;
@@ -436,7 +458,7 @@ int PeerBadge::drawVerifyCheck(Painter &p, const Descriptor &descriptor) {
 }
 
 int PeerBadge::drawPremiumEmojiStatus(
-		Painter &p,
+		QPainter &p,
 		const Descriptor &descriptor) {
 	const auto peer = descriptor.peer;
 	const auto id = peer->emojiStatusId();
@@ -479,7 +501,7 @@ int PeerBadge::drawPremiumEmojiStatus(
 }
 
 int PeerBadge::drawExteraCustom(
-		Painter &p,
+		QPainter &p,
 		const Descriptor &descriptor) {
 	const auto peer = descriptor.peer;
 	const auto id = getCustomBadge(getBareID(peer)).emojiStatusId;
@@ -515,7 +537,7 @@ int PeerBadge::drawExteraCustom(
 	return iconw - 4 * _exteraCustomStatus->skip;
 }
 
-int PeerBadge::drawPremiumStar(Painter &p, const Descriptor &descriptor) {
+int PeerBadge::drawPremiumStar(QPainter &p, const Descriptor &descriptor) {
 	const auto rectForName = descriptor.rectForName;
 	const auto iconw = descriptor.premium->width();
 	const auto iconx = rectForName.x()
@@ -526,7 +548,7 @@ int PeerBadge::drawPremiumStar(Painter &p, const Descriptor &descriptor) {
 	return iconw;
 }
 
-int PeerBadge::drawExteraOfficial(Painter &p, const Descriptor &descriptor) {
+int PeerBadge::drawExteraOfficial(QPainter &p, const Descriptor &descriptor) {
 	const auto iconw = descriptor.exteraOfficial->width();
 	const auto rectForName = descriptor.rectForName;
 	const auto nameWidth = descriptor.nameWidth;
@@ -538,7 +560,7 @@ int PeerBadge::drawExteraOfficial(Painter &p, const Descriptor &descriptor) {
 	return iconw;
 }
 
-int PeerBadge::drawExteraSupporter(Painter &p, const Descriptor &descriptor) {
+int PeerBadge::drawExteraSupporter(QPainter &p, const Descriptor &descriptor) {
 	const auto iconw = descriptor.exteraSupporter->width();
 	const auto rectForName = descriptor.rectForName;
 	const auto nameWidth = descriptor.nameWidth;

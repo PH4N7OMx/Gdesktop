@@ -251,10 +251,14 @@ void Service::load() {
 	}
 }
 
-bool Service::install(const QByteArray &data, QString &error) {
+bool Service::install(const QByteArray &data, const QString &previousDigest, QString &error) {
 	auto package = Client::Package();
 	if (!Client::ParsePackage(data, package, error)) return false;
 	const auto old = find(package.id);
+	if ((old ? old->info.package.digest : QString()) != previousDigest) {
+		error = tr::jel_JellyV2PackageChanged(tr::now);
+		return false;
+	}
 	if (!old && _entries.size() >= size_t(Client::Limit("installedPlugins"))) { error = u"Too many installed plugins."_q; return false; }
 	if (old && old->info.package.digest == package.digest) return true;
 	auto entry = std::make_shared<Entry>();
@@ -383,6 +387,7 @@ void Service::receive(const EntryPtr &entry, const QJsonObject &frame) {
 	else if (type == u"log"_q) {
 		if (!frame.value(u"message"_q).isString()) { fail(entry, u"Invalid plugin log."_q); return; }
 		log(entry, frame.value(u"message"_q).toString());
+		return;
 	} else if (type == u"eventDone"_q) {
 		const auto id = frame.value(u"eventId"_q).toInt();
 		const auto i = entry->events.find(id);
@@ -519,6 +524,7 @@ bool Service::approve(const QString &token, ApprovalChoice choice, QString &erro
 			if (choice == ApprovalChoice::DenyOnce || choice == ApprovalChoice::DenyAlways) reply(entry, id, {}, u"PERMISSION_DENIED"_q);
 			else execute(entry, id);
 			if (remember) reevaluate();
+			_changes.fire({});
 			return true;
 		}
 	}

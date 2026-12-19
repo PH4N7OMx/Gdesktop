@@ -74,6 +74,13 @@ RepliesList::RepliesList(
 , _rootId(rootId)
 , _creating(IsCreating(history, rootId))
 , _readRequestTimer([=] { sendReadTillRequest(); }) {
+	JelSettings::sendReadMessagesValue(
+		&_history->session()
+	) | rpl::on_next([=](bool enabled) {
+		if (!enabled) {
+			_readRequestTimer.cancel();
+		}
+	}, _lifetime);
 	if (_owningTopic) {
 		_owningTopic->destroyed(
 		) | rpl::on_next([=] {
@@ -957,7 +964,9 @@ void RepliesList::readTill(
 				post->setCommentsInboxReadTill(now);
 			}
 		}
-		if (!_readRequestTimer.isActive()) {
+		if (!JelSettings::ghost(&_history->session()).sendReadMessages()) {
+			_readRequestTimer.cancel();
+		} else if (!_readRequestTimer.isActive()) {
 			_readRequestTimer.callOnce(fast ? 0 : kReadRequestTimeout);
 		} else if (fast && _readRequestTimer.remainingTime() > 0) {
 			_readRequestTimer.callOnce(0);
@@ -968,7 +977,21 @@ void RepliesList::readTill(
 	}
 }
 
-void RepliesList::sendReadTillRequest() {
+void RepliesList::markReadTillEnd(MsgId tillId, bool onServer) {
+	if (!IsServerMsgId(tillId)) {
+		return;
+	}
+	_readRequestTimer.cancel();
+	setInboxReadTill(tillId, 0);
+	if (_owningTopic) {
+		Core::App().notifications().clearIncomingFromTopic(_owningTopic);
+	}
+	if (onServer) {
+		sendReadTillRequest(true);
+	}
+}
+
+void RepliesList::sendReadTillRequest(bool explicitRead) {
 	if (_readRequestTimer.isActive()) {
 		_readRequestTimer.cancel();
 	}
@@ -976,7 +999,7 @@ void RepliesList::sendReadTillRequest() {
 	api->request(base::take(_readRequestId)).cancel();
 
 	const auto &ghost = JelSettings::ghost(&_history->session());
-	if (!ghost.sendReadMessages()) {
+	if (!explicitRead && !ghost.sendReadMessages()) {
 		return;
 	}
 
@@ -993,7 +1016,8 @@ void RepliesList::sendReadTillRequest() {
 void RepliesList::reloadUnreadCountIfNeeded() {
 	if (unreadCountKnown()) {
 		return;
-	} else if (inboxReadTillId() < computeInboxReadTillFull()) {
+	} else if (inboxReadTillId() < computeInboxReadTillFull()
+		&& JelSettings::ghost(&_history->session()).sendReadMessages()) {
 		_readRequestTimer.callOnce(0);
 	} else {
 		requestUnreadCount();

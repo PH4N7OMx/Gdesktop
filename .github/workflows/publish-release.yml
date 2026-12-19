@@ -1,101 +1,97 @@
-name: Publish Latest Push Build
+name: Publish GummyGram
 
 on:
-  release:
-    types: [published]
-
-concurrency:
-  group: publish-release-${{ github.event.release.id }}
-  cancel-in-progress: false
+  workflow_call:
 
 permissions:
-  actions: read
   contents: write
 
 jobs:
   publish:
-    name: Attach latest dev build
+    name: Publish stable packages
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 20
     steps:
-      - name: Find latest push build and wait for completion
-        id: build
-        uses: actions/github-script@v7
+      - uses: actions/checkout@v4
         with:
-          script: |
-            const { owner, repo } = context.repo;
-            const { data } = await github.rest.actions.listWorkflowRuns({
-              owner,
-              repo,
-              workflow_id: 'release.yml',
-              branch: 'dev',
-              event: 'push',
-              created: `<=${context.payload.release.published_at}`,
-              per_page: 1,
-            });
-            let run = data.workflow_runs[0];
-            if (!run) {
-              throw new Error('No push build for dev was found before this release was published.');
-            }
-            core.info(`Using build ${run.html_url} for commit ${run.head_sha}.`);
-            const deadline = Date.now() + 340 * 60 * 1000;
-            while (run.status !== 'completed') {
-              if (Date.now() >= deadline) {
-                throw new Error(`Build did not finish in time: ${run.html_url}`);
-              }
-              await new Promise(resolve => setTimeout(resolve, 30000));
-              ({ data: run } = await github.rest.actions.getWorkflowRun({
-                owner,
-                repo,
-                run_id: run.id,
-              }));
-            }
-            if (run.conclusion !== 'success') {
-              throw new Error(`Latest push build ended with ${run.conclusion}: ${run.html_url}`);
-            }
-            core.setOutput('run-id', String(run.id));
-            await core.summary
-              .addHeading('Release build')
-              .addLink(`dev: ${run.head_sha}`, run.html_url)
-              .write();
+          persist-credentials: false
+          sparse-checkout: |
+            Telegram/build/version
+            docs/releases
+          sparse-checkout-cone-mode: false
+
+      - name: Check stable version and release notes
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(awk '$1 == "AppVersionStr" {print $2}' Telegram/build/version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if ! grep -Eq '^BetaChannel +0$' Telegram/build/version ||
+             ! grep -Eq '^AlphaVersion +0$' Telegram/build/version ||
+             [[ ! -s "docs/releases/$version.md" ]]; then
+            echo "No stable release requested for $version."
+            exit 0
+          fi
+          existing=$(git ls-remote --refs origin "refs/tags/v$version")
+          if [[ -n "$existing" ]]; then
+            echo "Tag v$version already exists; keeping the published files."
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Download Linux package
+        if: steps.release.outputs.version != ''
         uses: actions/download-artifact@v4
         with:
           name: GummyGram-Linux
           path: release-assets
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.build.outputs.run-id }}
 
       - name: Download macOS package
+        if: steps.release.outputs.version != ''
         uses: actions/download-artifact@v4
         with:
           name: GummyGram-macOS
           path: release-assets
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.build.outputs.run-id }}
 
       - name: Download Windows binaries
+        if: steps.release.outputs.version != ''
         uses: actions/download-artifact@v4
         with:
           name: GummyGram-Windows-x64
           path: windows-package
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.build.outputs.run-id }}
 
       - name: Package Windows release asset
+        if: steps.release.outputs.version != ''
         working-directory: windows-package
         run: |
-          test -f GummyGram/GummyGram.exe
-          test -f GummyGram/modules/x64/d3d/d3dcompiler_47.dll
-          zip -r ../release-assets/Windows.zip GummyGram
+          test -s GummyGram/GummyGram.exe
+          test -s GummyGram/modules/x64/d3d/d3dcompiler_47.dll
+          test -s GummyGram/modules/x64/TelegramWidgetHelper.exe
+          test -s GummyGram/jelly-runtime/jelly-plugin-host.exe
+          zip -qr ../release-assets/Windows.zip GummyGram
 
-      - name: Upload packages to the published release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.release.tag_name }}
-          files: |
-            release-assets/Linux.tar.gz
-            release-assets/macOS.dmg
-            release-assets/Windows.zip
-          fail_on_unmatched_files: true
+      - name: Publish all packages from this commit
+        if: steps.release.outputs.version != ''
+        working-directory: release-assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          tar -tzf Linux.tar.gz > linux-files.txt
+          grep -Fxq 'TelegramHelpers/TelegramWidgetHelper' linux-files.txt
+          grep -Fxq 'jelly-runtime/jelly-plugin-host' linux-files.txt
+          test -s macOS.dmg
+          unzip -tq Windows.zip
+          sha256sum Linux.tar.gz macOS.dmg Windows.zip > SHA256SUMS.txt
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer dev commit superseded this build."
+            exit 0
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "GummyGram $VERSION" \
+            --notes-file "../docs/releases/$VERSION.md" \
+            Linux.tar.gz macOS.dmg Windows.zip SHA256SUMS.txt

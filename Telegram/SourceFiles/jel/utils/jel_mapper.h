@@ -6,16 +6,18 @@
 // Copyright @Radolyn, 2026
 #pragma once
 
+class History;
+class HistoryItem;
+struct HistoryItemCommonFields;
+class JelMessageBase;
+
 namespace JelMapper {
 
-template<typename MTPObject>
-[[nodiscard]] MTPObject deserializeObject(std::vector<char> serialized);
-
-template<typename MTPObject>
-[[nodiscard]] std::vector<char> serializeObject(MTPObject object);
-
-std::pair<std::string, std::vector<char>> serializeTextWithEntities(not_null<HistoryItem*> item);
-[[nodiscard]] MTPVector<MTPMessageEntity> deserializeTextWithEntities(std::vector<char> serialized);
+void storeContent(not_null<HistoryItem*> item, JelMessageBase &message);
+[[nodiscard]] not_null<HistoryItem*> restoreContent(
+	not_null<History*> history,
+	HistoryItemCommonFields fields,
+	const JelMessageBase &message);
 int mapItemFlagsToMTPFlags(not_null<HistoryItem*> item);
 
 } // namespace JelMapper

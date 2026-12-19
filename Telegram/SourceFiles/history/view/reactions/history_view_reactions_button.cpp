@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // GummyGram includes
 #include "jel/ui/jel_userpic.h"
 
+#include <QtGui/QPainter>
 
 namespace HistoryView::Reactions {
 namespace {

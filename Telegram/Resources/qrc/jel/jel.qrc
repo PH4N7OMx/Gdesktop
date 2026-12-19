@@ -1,8 +1,18 @@
 <RCC>
     <qresource prefix="/gui">
         <file alias="art/gummy/default/app.png">../../art/gummy/default/app.png</file>
+        <file alias="art/gummy/default/icon16.png">../../art/gummy/default/icon16.png</file>
+        <file alias="art/gummy/default/icon20.png">../../art/gummy/default/icon20.png</file>
+        <file alias="art/gummy/default/icon24.png">../../art/gummy/default/icon24.png</file>
+        <file alias="art/gummy/default/icon32.png">../../art/gummy/default/icon32.png</file>
+        <file alias="art/gummy/default/icon40.png">../../art/gummy/default/icon40.png</file>
         <file alias="art/gummy/default/app_icon.ico">../../art/gummy/default/app_icon.ico</file>
         <file alias="art/gummy/alt/app.png">../../art/gummy/alt/app.png</file>
+        <file alias="art/gummy/alt/icon16.png">../../art/gummy/alt/icon16.png</file>
+        <file alias="art/gummy/alt/icon20.png">../../art/gummy/alt/icon20.png</file>
+        <file alias="art/gummy/alt/icon24.png">../../art/gummy/alt/icon24.png</file>
+        <file alias="art/gummy/alt/icon32.png">../../art/gummy/alt/icon32.png</file>
+        <file alias="art/gummy/alt/icon40.png">../../art/gummy/alt/icon40.png</file>
         <file alias="art/gummy/alt/app_icon.ico">../../art/gummy/alt/app_icon.ico</file>
         <file alias="icons/jel/nocover.svg">../../icons/jel/nocover.svg</file>
         <file alias="icons/jel/donates/boosty.svg">../../icons/jel/donates/boosty.svg</file>

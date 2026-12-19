@@ -13,6 +13,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/click_handler_types.h"
 #include "data/components/promo_suggestions.h"
+#include "data/data_session.h"
+#include "data/data_stories.h"
+#include "data/data_story.h"
 #include "data/data_thread.h"
 #include "export/export_manager.h"
 #include "intro/intro_widget.h"
@@ -46,8 +49,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // GummyGram includes
 #include "jel/jel_settings.h"
-#include "jel/jel_state.h"
-#include "data/data_story.h"
 
 
 namespace Window {
@@ -232,6 +233,7 @@ void Controller::showAccount(
 			setupIntro(
 				accountBeforeIntro.get(),
 				std::move(oldContentCache));
+			_widget.updateTitle();
 			_widget.updateGlobalMenu();
 		}
 
@@ -660,21 +662,34 @@ void Controller::openInMediaView(Media::View::OpenRequest &&request) {
 			&& !ghost.sendReadStoriesLocked()
 			&& !ghost.isGhostModeActive();
 		if (suggestGhostMode) {
-			const auto controller = request.controller();
+			const auto controller = base::make_weak(request.controller());
+			const auto session = base::make_weak(&story->session());
+			const auto id = story->fullId();
 			const auto context = request.storiesContext();
+			const auto open = crl::guard(this, [=](bool temporary) {
+				const auto strong = session.get();
+				if (!strong) {
+					return;
+				}
+				const auto current = strong->data().stories().lookup(id);
+				if (!current) {
+					return;
+				}
+				if (temporary) {
+					JelSettings::getInstance().beginStoryGhost(strong);
+				}
+				_openInMediaViewRequests.fire(
+					Media::View::OpenRequest(controller.get(), *current, context));
+			});
 			show(Ui::MakeConfirmBox({
 				.text = tr::jel_SuggestGhostModeStoryText(tr::now, tr::rich),
 				.confirmed = [=](Fn<void()> close) {
 					close();
-					JelSettings::ghost(&story->session()).setGhostModeEnabled(true);
-					JelState::setDisableGhostModeOnStoryClose(&story->session());
-					_openInMediaViewRequests.fire(
-						Media::View::OpenRequest(controller, story, context));
+					open(true);
 				},
 				.cancelled = [=](Fn<void()> close) {
 					close();
-					_openInMediaViewRequests.fire(
-						Media::View::OpenRequest(controller, story, context));
+					open(false);
 				},
 				.confirmText = tr::jel_SuggestGhostModeStoryActionTextYes(),
 				.cancelText = tr::jel_SuggestGhostModeStoryActionTextNo(),

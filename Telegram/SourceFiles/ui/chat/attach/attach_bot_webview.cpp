@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/random.h"
 #include "core/file_utilities.h"
 #include "core/shortcuts.h"
+#include "jel/features/streamer_mode/streamer_mode.h"
 #include "lang/lang_keys.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_bot_downloads.h"
@@ -1194,7 +1195,7 @@ void Panel::Button::setupProgressGeometry() {
 }
 
 void Panel::Button::paintEvent(QPaintEvent *e) {
-	Painter p(this);
+	auto p = QPainter(this);
 
 	_roundRect.paint(p, rect());
 
@@ -1277,6 +1278,7 @@ Panel::Panel(Args &&args)
 	_widget->setInnerSize(PanelInnerSize(), true);
 
 	const auto panel = _widget.get();
+	args.title = JelFeatures::StreamerMode::windowTitle(std::move(args.title));
 	rpl::duplicate(
 		args.title
 	) | rpl::on_next([=](const QString &title) {
@@ -1324,6 +1326,12 @@ Panel::Panel(Args &&args)
 		requestClose();
 	}, _widget->lifetime());
 
+	Ui::Integration::Instance().forcePopupMenuHideRequests(
+	) | rpl::on_next([=] {
+		_closeRequested = true;
+		_widget->hideForStacking();
+	}, _widget->lifetime());
+
 	_widget->backRequests(
 	) | rpl::on_next([=] {
 		_lastUserInteraction = crl::now();
@@ -1347,7 +1355,7 @@ Panel::Panel(Args &&args)
 	_externalTitleBadgeVisible = (args.titleBadge.paint != nullptr);
 	_widget->setTitleBadge(std::move(args.titleBadge));
 
-	if (!showWebview(std::move(args), params)) {
+	if (!showWebview(std::move(args), params) && !_vulnerableRefused) {
 		if (_externalLayer) {
 			const auto available = Webview::Availability();
 			if (available.error != Webview::Available::Error::None) {
@@ -2240,12 +2248,16 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 		container->show();
 	}
 	_externalWindowCloseRequested = false;
+	const auto allowVulnerable = _delegate->botVulnerableWebViewAllowed();
 	_webview = std::make_unique<WebviewWithLifetime>(
 		container,
 		Webview::WindowConfig{
 			.opaqueBg = params.bodyBg,
 			.storageId = _storageId,
 			.allowThirdPartyCookies = _externalShell,
+			.refusedVulnerableHandler = (allowVulnerable
+				? Fn<void()>()
+				: Fn<void()>([=] { _vulnerableRefused = true; })),
 			.mode = _externalShell
 				? Webview::WindowMode::External
 				: Webview::WindowMode::Embedded,
@@ -2288,6 +2300,11 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 		}
 	});
 	if (!raw->widget()) {
+		if (_vulnerableRefused) {
+			base::take(_webview);
+			_widget->hideForStacking();
+			_delegate->botRefusedVulnerableWebView();
+		}
 		return false;
 	}
 
@@ -2333,7 +2350,7 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 			invalidateExternalShellSession();
 		}
 		crl::on_main(this, [=] {
-			if (!_webview || &_webview->window != raw) {
+			if (!_webview || &_webview->window != raw || _closeRequested) {
 				return;
 			}
 			if (_externalShell) {
@@ -2359,6 +2376,7 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 				});
 			}
 		}, _webview->lifetime);
+		raw->widget()->show();
 	}
 
 	raw->setMessageHandler([=](Webview::Message message) {
@@ -3885,7 +3903,7 @@ void Panel::invoiceClosed(const QString &slug, const QString &status) {
 		{ u"slug"_q, slug },
 		{ u"status"_q, status },
 	});
-	if (_hiddenForPayment) {
+	if (_hiddenForPayment && !_closeRequested) {
 		_hiddenForPayment = false;
 		if (_externalShell) {
 			_webview->window.setVisible(true);

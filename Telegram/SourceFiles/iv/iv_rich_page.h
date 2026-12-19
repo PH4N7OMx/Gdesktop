@@ -291,6 +291,22 @@ struct RichPage {
 	std::vector<Block> blocks;
 	RichQuoteModelSlot quoteModel;
 
+	// A mutable editor copy must not keep the wire image of the original.
+	struct Original {
+		Original() = default;
+		Original(const Original &) {
+		}
+		Original &operator=(const Original &) {
+			message.reset();
+			return *this;
+		}
+		friend bool operator==(const Original &, const Original &) {
+			return true;
+		}
+		std::optional<MTPRichMessage> message;
+	};
+	Original original;
+
 	friend inline bool operator==(
 		const RichPage &,
 		const RichPage &) = default;

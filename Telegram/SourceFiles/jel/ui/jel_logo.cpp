@@ -105,12 +105,31 @@ QImage loadPreview(const QString &name) {
 }
 
 QString currentAppLogoName() {
-	return LAST_LOADED_NAME;
+	return JelSettings::getInstance().appIcon();
 }
 
 QImage currentAppLogo() {
 	loadIcons();
 	return LAST_LOADED;
+}
+
+QImage currentAppLogoForSize(int pixels) {
+	// The small artwork has a stronger fold and no surface reflections.
+	for (const auto size : { 16, 20, 24, 32, 40 }) {
+		if (pixels <= size) {
+			const auto path = qsl(":/gui/art/gummy/%1/icon%2.png")
+				.arg(currentAppLogoName())
+				.arg(size);
+			const auto image = QImage(path);
+			if (!image.isNull()) {
+				return image.scaledToWidth(pixels, Qt::SmoothTransformation);
+			}
+			break;
+		}
+	}
+	auto image = currentAppLogo().scaledToWidth(pixels, Qt::SmoothTransformation);
+	image.setDevicePixelRatio(1.);
+	return image;
 }
 
 QImage currentAppLogoPad() {

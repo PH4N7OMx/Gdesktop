@@ -12,6 +12,7 @@
 #include "api/api_attached_stickers.h"
 #include "jel/data/messages_storage.h"
 #include "jel/ui/message_history/history_section.h"
+#include "jel/utils/telegram_helpers.h"
 #include "base/call_delayed.h"
 #include "base/unixtime.h"
 #include "base/platform/base_platform_info.h"
@@ -44,6 +45,7 @@
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "styles/style_chat.h"
+#include "styles/style_jel_icons.h"
 #include "styles/style_menu_icons.h"
 #include "ui/inactive_press.h"
 #include "ui/painter.h"
@@ -245,12 +247,12 @@ InnerWidget::InnerWidget(
 	QWidget *parent,
 	not_null<Window::SessionController*> controller,
 	not_null<PeerData*> peer,
-	HistoryItem *item,
+	MsgId messageId,
 	ID topicId)
 	: RpWidget(parent),
 	  _controller(controller),
 	  _peer(peer),
-	  _item(item),
+	  _messageId(messageId),
 	  _topicId(topicId),
 	  _history(peer->owner().history(peer)),
 	  _api(&_peer->session().mtp()),
@@ -657,12 +659,15 @@ HistoryView::GramReadLine *InnerWidget::elementGramReadLine() {
 }
 
 void InnerWidget::saveState(not_null<SectionMemento*> memento) {
-	if (!_item) {
+	++_loadRequestNum;
+	if (!_messageId) {
 		memento->setItems({}, {}, false, true);
 		memento->setSearchQuery(base::take(_searchQuery));
 		_items.clear();
 		_messageIds.clear();
 		_itemsByData.clear();
+		_originalIds.clear();
+		_itemDates.clear();
 		_upLoaded = false;
 		_downLoaded = true;
 		return;
@@ -682,11 +687,14 @@ void InnerWidget::saveState(not_null<SectionMemento*> memento) {
 }
 
 void InnerWidget::restoreState(not_null<SectionMemento*> memento) {
-	if (!_item) {
+	++_loadRequestNum;
+	_loadingUp = _loadingDown = false;
+	_itemsByData.clear();
+	_originalIds.clear();
+	_itemDates.clear();
+	if (!_messageId) {
 		_items.clear();
 		_messageIds.clear();
-		_itemsByData.clear();
-		_itemDates.clear();
 		_upLoaded = false;
 		_downLoaded = true;
 		_searchQuery = memento->takeSearchQuery();
@@ -708,10 +716,11 @@ void InnerWidget::restoreState(not_null<SectionMemento*> memento) {
 	_searchQuery = memento->takeSearchQuery();
 	updateMinMaxIds();
 	updateSize();
+	preloadMore(Direction::Up);
 }
 
 void InnerWidget::applySearch(const QString &query) {
-	if (_item) {
+	if (_messageId) {
 		return;
 	}
 	if (_searchQuery != query) {
@@ -726,6 +735,7 @@ void InnerWidget::applySearch(const QString &query) {
 		_messageIds.clear();
 		_itemsByData.clear();
 		_itemDates.clear();
+		_originalIds.clear();
 		updateMinMaxIds();
 		updateEmptyText();
 		updateSize();
@@ -749,20 +759,20 @@ void InnerWidget::preloadMore(Direction direction) {
 
 	const auto reqNum = ++_loadRequestNum;
 
-	const auto item = _item;
-	const auto peer = _peer;
+	const auto messageId = _messageId;
+	const auto userId = session().userId().bare & PeerId::kChatTypeMask;
+	const auto dialogId = getDialogIdFromPeer(_peer);
 	const auto topicId = _topicId;
 	const auto searchQuery = _searchQuery;
 
 	const auto weak = base::make_weak(this);
 
 	crl::async([=] {
-		std::vector<JelMessageBase> messages;
-		if (item) { // viewing edited history
-			messages = JelMessages::getEditedMessages(item, minId, maxId, perPage);
-		} else { // viewing deleted messages
-			messages = JelMessages::getDeletedMessages(peer, topicId, minId, maxId, perPage, searchQuery);
-		}
+		auto messages = messageId
+			? JelMessages::getEditedMessages(
+				userId, dialogId, messageId.bare, minId, maxId, perPage)
+			: JelMessages::getDeletedMessages(
+				userId, dialogId, topicId, minId, maxId, perPage, searchQuery);
 
 		crl::on_main([=, messages = std::move(messages)]() mutable
 		{
@@ -800,7 +810,7 @@ void InnerWidget::addMessages(Direction direction, const std::vector<JelMessageB
 	addToItems.reserve(oldItemsCount + messages.size() * 2);
 
 	for (const auto &message : messages) {
-		const auto id = _item
+		const auto id = _messageId
 							? message.fakeId // viewing edited history
 							: message.messageId; // viewing deleted messages
 		if (_messageIds.find(id) != _messageIds.end()) {
@@ -814,6 +824,9 @@ void InnerWidget::addMessages(Direction direction, const std::vector<JelMessageB
 		{
 			if (sentDate) {
 				_itemDates.emplace(item->data(), sentDate);
+			}
+			if (!_messageId) {
+				_originalIds.emplace(item->data(), realId);
 			}
 			_messageIds.emplace(id);
 			_itemsByData.emplace(item->data(), item.get());
@@ -930,7 +943,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 		_userpicsCache.clear();
 	});
 
-	Painter p(this);
+	QPainter p(this);
 
 	auto clip = e->rect();
 	auto context = _controller->preparePaintContext({
@@ -1063,7 +1076,7 @@ auto InnerWidget::viewForItem(const HistoryItem *item) -> Element * {
 	return nullptr;
 }
 
-void InnerWidget::paintEmpty(Painter &p, not_null<const Ui::ChatStyle*> st) {
+void InnerWidget::paintEmpty(QPainter &p, not_null<const Ui::ChatStyle*> st) {
 	auto rectWidth = st::historyAdminLogEmptyWidth;
 	auto innerWidth = rectWidth - st::historyAdminLogEmptyPadding.left() - st::historyAdminLogEmptyPadding.right();
 	auto rectHeight = st::historyAdminLogEmptyPadding.top() + _emptyText.countHeight(innerWidth)
@@ -1358,6 +1371,19 @@ void InnerWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		}
 	}
 
+	if (view && !_messageId) {
+		const auto i = _originalIds.find(view->data());
+		if (i != _originalIds.end() && JelMessages::hasRevisions(_peer, i->second)) {
+			const auto messageId = i->second;
+			_menu->addAction(
+				tr::jel_EditsHistoryMenuText(tr::now),
+				crl::guard(this, [=] {
+					_controller->showSection(
+						std::make_shared<SectionMemento>(_peer, messageId, 0));
+				}),
+				&st::jelEditsHistoryIcon);
+		}
+	}
 	if (_menu->empty()) {
 		_menu = nullptr;
 	} else {

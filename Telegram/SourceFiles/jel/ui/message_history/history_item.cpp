@@ -7,7 +7,6 @@
 #include "jel/ui/message_history/history_item.h"
 
 #include "history/history_item.h"
-#include "api/api_text_entities.h"
 #include "jel/data/entities.h"
 #include "jel/ui/message_history/history_inner.h"
 #include "jel/utils/jel_mapper.h"
@@ -101,55 +100,28 @@ void OwnedItem::clearView() {
 void GenerateItems(
 	not_null<HistoryView::ElementDelegate*> delegate,
 	not_null<History*> history,
-	JelMessageBase message,
+	const JelMessageBase &message,
 	Fn<void(OwnedItem item, TimeId sentDate, MsgId)> callback) {
 	const auto from = ResolveSender(history, message);
-	const auto date = message.entityCreateDate;
-	const auto addPart = [&](
-		not_null<HistoryItem*> item,
-		TimeId sentDate = 0,
-		MsgId realId = MsgId())
-	{
-		return callback(OwnedItem(delegate, item), sentDate, realId);
-	};
-
-	const auto makeSimpleTextMessage = [&](TextWithEntities &&text)
-	{
-		base::flags<MessageFlag> flags = MessageFlag::AdminLogEntry;
-		if (from) {
-			flags |= MessageFlag::HasFromId;
-		} else {
-			flags |= MessageFlag::HasPostAuthor;
-		}
-		if (!message.postAuthor.empty()) {
-			flags |= MessageFlag::HasPostAuthor;
-		}
-
-		return history->makeMessage({
-										.id = history->nextNonHistoryEntryId(),
-										.flags = flags,
-										.from = from ? from->id : 0,
-										.date = date,
-										.postAuthor = !message.postAuthor.empty()
-														  ? QString::fromStdString(message.postAuthor)
-														  : from
-																? QString()
-																: QString("unknown user: %1").arg(uint64(message.fromId) & PeerId::kChatTypeMask),
-									},
-									std::move(text),
-									MTP_messageMediaEmpty());
-	};
-
-	const auto addSimpleTextMessage = [&](TextWithEntities &&text)
-	{
-		addPart(makeSimpleTextMessage(std::move(text)));
-	};
-
-	const auto text = QString::fromStdString(message.text);
-	auto textAndEntities = Ui::Text::WithEntities(text);
-	const auto entities = JelMapper::deserializeTextWithEntities(message.textEntities);
-	textAndEntities.entities = Api::EntitiesFromMTP(&history->session(), entities.v);
-	addSimpleTextMessage(std::move(textAndEntities));
+	auto flags = MessageFlags(MessageFlag::AdminLogEntry);
+	if (from) {
+		flags |= MessageFlag::HasFromId;
+	}
+	if (!from || !message.postAuthor.empty()) {
+		flags |= MessageFlag::HasPostAuthor;
+	}
+	const auto item = JelMapper::restoreContent(history, {
+		.id = history->nextNonHistoryEntryId(),
+		.flags = flags,
+		.from = from ? from->id : 0,
+		.date = message.entityCreateDate,
+		.postAuthor = !message.postAuthor.empty()
+			? QString::fromStdString(message.postAuthor)
+			: from
+			? QString()
+			: u"unknown user: %1"_q.arg(uint64(message.fromId) & PeerId::kChatTypeMask),
+	}, message);
+	callback(OwnedItem(delegate, item), message.date, MsgId(message.messageId));
 }
 
 } // namespace MessageHistory

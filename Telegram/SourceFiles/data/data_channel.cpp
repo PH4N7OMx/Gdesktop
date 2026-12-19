@@ -218,6 +218,7 @@ void ChannelData::setFlags(ChannelDataFlags which) {
 		? mgInfo->takeMonoforumData()
 		: nullptr;
 	const auto wasIn = amIn();
+	const auto wasParticipant = amParticipant();
 	if ((diff & Flag::MonoforumAdmin) && (which & Flag::MonoforumAdmin)) {
 		mgInfo->ensureMonoforum(this);
 	} else if ((diff & Flag::Forum) && (which & Flag::Forum)) {
@@ -234,18 +235,6 @@ void ChannelData::setFlags(ChannelDataFlags which) {
 			session().changes().peerUpdated(this, UpdateFlag::Migration);
 		}
 
-		if (wasIn && !amIn()) {
-			if (!JelSettings::getInstance().keepForbiddenChats() || !wasRemoved()) {
-				crl::on_main(&session(), [=] {
-					if (!amIn()
-						&& (!JelSettings::getInstance().keepForbiddenChats()
-							|| !wasRemoved())) {
-						Core::App().closeChatFromWindows(this);
-					}
-				});
-			}
-		}
-
 		// A membership change in a community member chat moves its history
 		// between the community's joined and other-linked lists.
 		if (const auto communityId = linkedCommunityId()) {
@@ -257,6 +246,21 @@ void ChannelData::setFlags(ChannelDataFlags which) {
 					community->session().api().reloadFullPeer(community);
 				}
 			}
+		}
+	}
+	if ((diff & (Flag::Left | Flag::Forbidden | Flag::InNews))
+		&& wasParticipant) {
+		const auto lostAccess = [=] {
+			return !amParticipant()
+				&& (wasIn || isForbidden() || !isPublic())
+				&& (!JelSettings::getInstance().keepForbiddenChats() || !wasRemoved());
+		};
+		if (lostAccess()) {
+			crl::on_main(&session(), [=] {
+				if (lostAccess()) {
+					Core::App().closeChatFromWindows(this);
+				}
+			});
 		}
 	}
 	if (diff & (Flag::Forum

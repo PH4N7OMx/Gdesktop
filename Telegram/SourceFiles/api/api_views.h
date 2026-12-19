@@ -63,6 +63,7 @@ private:
 		not_null<PeerData*>,
 		PollExtendedMediaRequest> _pollRequests;
 	base::Timer _pollTimer;
+	rpl::lifetime _lifetime;
 
 };
 

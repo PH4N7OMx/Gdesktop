@@ -19,8 +19,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_element.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "jel/jel_settings.h"
 #include "main/main_session.h"
-#include "ui/emoji_config.h"
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
@@ -119,6 +119,7 @@ void EmojiInteractions::startOutgoing(
 		.document = document,
 		.media = media,
 		.scheduledAt = now,
+		.localOnly = !JelSettings::ghost(_session).sendUploadProgress(),
 		.index = index,
 	});
 	check(now);
@@ -307,6 +308,11 @@ void EmojiInteractions::sendAccumulatedOutgoing(
 	const auto till = ranges::find_if(animations, [&](const auto &animation) {
 		return !animation.startedAt || (animation.startedAt >= intervalEnd);
 	});
+	if (!JelSettings::ghost(_session).sendUploadProgress()
+		|| ranges::any_of(ranges::make_subrange(from, till), &Animation::localOnly)) {
+		animations.erase(from, till);
+		return;
+	}
 	auto bunch = EmojiInteractionsBunch();
 	bunch.interactions.reserve(till - from);
 	for (const auto &animation : ranges::make_subrange(from, till)) {
@@ -471,6 +477,10 @@ void EmojiInteractions::setWaitingForDownload(bool waiting) {
 }
 
 void EmojiInteractions::playStarted(not_null<PeerData*> peer, QString emoji) {
+	const auto &ghost = JelSettings::ghost(_session);
+	if (!ghost.sendReadMessages() || !ghost.sendUploadProgress()) {
+		return;
+	}
 	auto &map = _playStarted[peer];
 	const auto i = map.find(emoji);
 	const auto now = crl::now();

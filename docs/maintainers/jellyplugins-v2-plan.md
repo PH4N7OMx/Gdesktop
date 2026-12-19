@@ -1,41 +1,41 @@
-# JellyPlugins v2: план реализации
+# JellyPlugins v2 implementation plan
 
-Обновлён: 12 ноября 2026 года. Статус: новая система подключена к исходникам, старый runtime удалён, подготовлены платформенные Actions и упаковка. Нативное исполнение и UI на трёх ОС ещё не проверены.
+Updated November 12, 2026. The v2 implementation is integrated in source, the old runtime has been removed, and platform workflows and packaging are in place. Native execution and visual checks on all three operating systems are outstanding.
 
-## 1. Результат
+## 1. Goal
 
-Один пакет `.jelly` работает одинаково в поддерживаемых сборках Windows, Linux и macOS. Автор пишет TypeScript/JavaScript и использует стабильный API. Пользователь устанавливает пакет, настраивает сценарий и выбирает режим доступа глобально либо для конкретного плагина. Клиент показывает фактические операции, проверяет разрешения и останавливает неисправный плагин без зависания приложения.
+The same `.jelly` package should run on supported Windows, Linux and macOS builds. Authors write TypeScript or JavaScript against a stable API. Users install packages, configure behavior and choose global or per-plugin access. The client shows actual actions, checks permissions and stops faulty plugins without freezing.
 
-Готовность означает проверку установленных сборок на трёх ОС. Успешные тесты SDK или компиляция сами по себе этого не подтверждают. Минимальные версии ОС и поддерживаемые варианты упаковки фиксируются после платформенного прототипа, до реализации остального API.
+Release readiness requires testing installed builds on all three systems. Compilation and SDK tests alone are insufficient. Establish minimum OS versions and supported packaging formats after the platform prototype and before expanding the API.
 
-Сохраняем названия GummyGram и JellyPlugins и внутренние идентификаторы jel/Jel. Новая система создаётся без совместимости со старой: API 1, старые пакеты, настройки и разрешения плагинов не переносятся. Старую реализацию удаляем при замене. Данные аккаунтов и соседние подсистемы клиента не затрагиваются.
+Keep GummyGram and JellyPlugins branding and the internal jel/Jel identifiers. Replace the old implementation without migrating API 1 packages, settings or permissions. Do not change account data or adjacent client subsystems.
 
-## 2. Исходная точка до замены (перечисленные старые файлы удалены)
+## 2. Starting point before replacement (legacy components removed)
 
-- `Telegram/SourceFiles/jel/plugins/plugin_package.*`: пакеты, формат, разрешения, настройки.
-- `plugin_manager.*`: жизненный цикл, Telegram, HTTP, файлы, баланс, Mini Apps, UI, таймеры, лимиты и сохранение. Ответственности требуется разделить.
-- `plugin_worker.*`: QJSEngine и JSON-протокол.
-- `plugin_sandbox.*`: Windows AppContainer, Job Object, копирование runtime; другие ОС блокируются.
-- `Telegram/SourceFiles/jel/ui/settings/settings_plugins.*`: интерфейс управления.
-- `jellyplugins/sdk`, `scripts`, `examples`, `tests`: публичные типы, runtime, упаковка и проверки.
-- `Telegram/cmake/lib_quickjs.cmake`: уже подключён TelegramMessenger fork QuickJS-ng из widget-sandbox. Его точную ревизию и пригодность нужно проверить; независимую копию движка без причины не добавлять.
+- `Telegram/SourceFiles/jel/plugins/plugin_package.*`: packages, format, permissions and settings.
+- `plugin_manager.*`: lifecycle, Telegram, HTTP, files, balances, Mini Apps, UI, timers, quotas and persistence. Separate these responsibilities.
+- `plugin_worker.*`: QJSEngine and JSON protocol.
+- `plugin_sandbox.*`: Windows AppContainer, Job Object and runtime copying. Other platforms were blocked.
+- `Telegram/SourceFiles/jel/ui/settings/settings_plugins.*`: management UI.
+- `jellyplugins/sdk`, `scripts`, `examples`, `tests`: public types, runtime, packaging and checks.
+- `Telegram/cmake/lib_quickjs.cmake` already integrates the TelegramMessenger QuickJS-ng fork from widget-sandbox. Verify its pinned revision and suitability before considering another copy.
 
-Исходная реализация служит справочным материалом; сохранять её код, формат или ограничения ради совместимости не требуется. План не предусматривает параллельную поддержку двух runtime. Чужие незакоммиченные изменения не включаются в переработку.
+Use the original implementation as a reference, not a compatibility requirement. Do not run both runtimes in parallel or include unrelated uncommitted changes.
 
-## 3. Архитектура
+## 3. Architecture
 
 ```mermaid
 flowchart TB
-    UI["Интерфейс: список, настройки, доступ, подтверждения, журнал"]
-    SERVICE["PluginService: установка и жизненный цикл"]
-    STORE["PackageStore / StateStore: новые пакеты и состояние"]
-    SUP["RuntimeSupervisor: host, готовность, тайм-ауты, завершение"]
-    HOST["Отдельный процесс экземпляра плагина: QuickJS-ng и SDK"]
-    BROKER["ActionBroker: проверка запроса, неизменяемое действие"]
-    POLICY["PermissionService: режим, правила, отказы, лимиты"]
-    MODULES["API-модули: Telegram, HTTP, файлы, UI и другие"]
-    SCHED["Scheduler: интервалы, время суток, восстановление"]
-    PLATFORM["Платформенный запуск и изоляция: Windows / Linux / macOS"]
+    UI["Plugin list, settings, access, approvals and log"]
+    SERVICE["PluginService: installation and lifecycle"]
+    STORE["PackageStore / StateStore: packages and state"]
+    SUP["RuntimeSupervisor: host, readiness, timeouts and shutdown"]
+    HOST["Dedicated plugin process: QuickJS-ng and SDK"]
+    BROKER["ActionBroker: validate and snapshot the request"]
+    POLICY["PermissionService: mode, rules, denials and quotas"]
+    MODULES["API modules: Telegram and proposed extensions"]
+    SCHED["Scheduler: intervals, time of day and recovery"]
+    PLATFORM["Platform launcher and isolation: Windows / Linux / macOS"]
     UI --> SERVICE
     SERVICE --> STORE
     SERVICE --> SUP
@@ -43,261 +43,261 @@ flowchart TB
     SUP <--> HOST
     HOST --> BROKER
     BROKER --> POLICY
-    POLICY -->|"Нужно подтверждение"| UI
-    UI -->|"Решение"| POLICY
-    POLICY -->|"Разрешено"| MODULES
-    MODULES -->|"Результат"| HOST
-    SCHED -->|"События"| HOST
+    POLICY -->|"Approval needed"| UI
+    UI -->|"Decision"| POLICY
+    POLICY -->|"Allowed"| MODULES
+    MODULES -->|"Result"| HOST
+    SCHED -->|"Events"| HOST
     SERVICE --> SCHED
 ```
 
-Компоненты реализуются внутри текущего C++/Qt-проекта. Отдельные сервисы, сервер, Node.js, Python и дополнительный язык для исполнения плагинов не нужны. Внутренние интерфейсы вводятся по реальным границам ответственности; отдельный класс на каждый метод не требуется.
+Keep these components inside the C++/Qt project. Plugin execution needs no additional service, server, Node.js, Python or new language. Introduce interfaces at real responsibility boundaries, not a class for every method.
 
-### Исполнение
+### Execution
 
-- Небольшой `jelly-plugin-host` поставляется вместе с приложением; основной Telegram/GummyGram executable больше не копируется ради плагина.
-- Изоляция исполнения: отдельный процесс и JSRuntime на экземпляр `(аккаунт, плагин)`. На macOS допустим иной транспорт, но эквивалентное разделение экземпляров обязательно доказать прототипом.
-- Один закреплённый движок на трёх ОС. Нативные модули, Node.js API, самостоятельный доступ к сети, процессам и файлам не экспортируются.
-- Плагин поставляет исходный JavaScript; недоверенный QuickJS bytecode не загружается.
-- Ограничиваются память JS, стек, время выполнения, количество и размер запросов, очередь событий. Отдельный watchdog завершает зависший host, включая зависание вне JS interrupt handler.
-- Promise/microtask-очередь исполняется с бюджетом; асинхронная активация должна явно завершиться. Heartbeat и ответы транспорта не означают успешную активацию.
-- Qt Qml удаляется из зависимостей плагинов после замены QJSEngine; из проекта целиком — только если аудит подтвердит отсутствие других потребителей.
+- Ship a small `jelly-plugin-host` with the client instead of copying the main Telegram/GummyGram executable.
+- Give each account/plugin pair a separate process and JSRuntime. Any alternative macOS transport must demonstrate equivalent instance separation in the prototype.
+- Use one pinned engine on all platforms. Do not expose native modules, Node.js APIs or direct network, process or file access.
+- Load JavaScript source, never untrusted QuickJS bytecode.
+- Limit JS memory, stack, execution time, request size and count, and queued events. An independent watchdog stops a stalled host even outside the JS interrupt handler.
+- Budget promise jobs and microtasks. Require explicit completion of asynchronous activation; a heartbeat or transport reply is not proof of readiness.
+- Remove the Qt Qml dependency from plugins after replacing QJSEngine. Remove it project-wide only after confirming there are no other consumers.
 
-### Платформенный слой
+### Platform layer
 
-| ОС | Базовый вариант | Что проверить до выбора окончательной реализации |
+| OS | Baseline | Verification before final selection |
 |---|---|---|
-| Windows | AppContainer, Job Object, явный список наследуемых IPC handles | Чистая/portable установка, путь с Unicode, стандартный пользователь, окружение запуска, ACL небольшого host, отказ доступа к данным аккаунта и прямой сети |
-| Linux | Минимальный host, `no_new_privs`, seccomp, ограничения ресурсов; Landlock либо иной проверенный способ ограничения файлов | Возможности ядра, библиотеки и загрузчик, IPC, запрет файлов/сети/дочерних процессов, AppImage и пакеты; Flatpak — если он входит в выпуск |
-| macOS | Подписанный host либо XPC service с собственной App Sandbox-конфигурацией | Реальный запуск из подписанного `.app`, Intel/Apple Silicon по поддержке клиента, IPC, разделение экземпляров, entitlements, notarization, отсутствие доступа к сессии и прямой сети |
+| Windows | AppContainer, Job Object and explicit IPC handle inheritance | Installed and portable builds, Unicode paths, standard user, launch environment, helper ACLs, no direct account data or network access |
+| Linux | Minimal host, `no_new_privs`, seccomp, resource limits and evaluated filesystem restrictions such as Landlock | Kernel, libraries, loader, IPC, file, network and child process restrictions, AppImage and packages, Flatpak if shipped |
+| macOS | Signed helper or XPC service with its own App Sandbox configuration | Launch from signed `.app`, supported Intel and Apple Silicon builds, IPC, instance separation, entitlements, notarization and no direct session or network access |
 
-QuickJS API и отдельный процесс не заменяют системную изоляцию. Возможность Linux/macOS — обязательный результат первого прототипа. Нельзя объявить ОС поддержанной, оставив заглушку, либо незаметно запускать плагин без выбранных обязательных ограничений. Если механизм недоступен, клиент сообщает конкретную причину и способ исправления; поддерживаемые конфигурации публикуются явно.
+Neither QuickJS nor a separate process replaces OS isolation. The first prototype must establish Linux and macOS feasibility. Do not claim support based on a stub or start a plugin without mandatory restrictions. Explain failures and fixes to users and publish the supported configurations.
 
-## 4. Режимы доступа
+## 4. Access modes
 
-Глобальный режим действует на все существующие и новые плагины, выбравшие наследование. Индивидуальный режим имеет приоритет. Глобальная настройка хранится на уровне клиента; конкретные правила и доступ к данным изолированы по аккаунтам.
+The global setting applies to existing and new plugins that inherit it. A per-plugin override takes precedence. Global mode belongs to the client, while individual rules and data access are scoped to an account.
 
-| Режим | Поведение |
+| Mode | Behavior |
 |---|---|
-| Спрашивать перед действием | Каждый запрос с внешним эффектом или получением защищённых данных требует подтверждения. Доступна кнопка «Разрешить один раз»; сохранение правила предлагает перейти в режим запоминания для этого плагина |
-| Запоминать разрешённые действия | Подходящее сохранённое правило разрешает действие автоматически. Иначе показывается фактическое действие с выбором однократного либо постоянного разрешения |
-| Полный доступ к API клиента | Поддерживаемые API-операции выполняются без отдельных подтверждений. Изоляция процесса, корректность параметров, технические лимиты и неизменяемые запреты продолжают действовать |
+| Always ask | Confirm every external effect and protected read. Offer a one-time grant or a switch to saved rules for this plugin. |
+| Use saved rules | Apply matching saved grants. Otherwise show the actual operation and offer one-time or persistent consent. |
+| Full access | Allow supported operations without individual prompts. Keep process isolation, validation, technical limits and mandatory restrictions. |
 
-Индивидуальная настройка дополнительно содержит «Как в общих настройках». Рекомендуемый начальный глобальный режим — «Запоминать разрешённые действия».
+Plugins also have an inherit option. The recommended global default is **Use saved rules**.
 
-Полный доступ не предоставляет tdata, ключи сессии, shell, произвольные нативные объекты или доступ ко всей файловой системе. Он не отменяет смысл методов с обязательным выбором файла пользователем и не делает поддерживаемыми платёжные или иные отсутствующие операции. Интерфейс перечисляет доступные категории API перед включением полного доступа.
+Full access does not expose tdata, session keys, a shell, native objects or the entire filesystem. It does not remove mandatory file selection or enable unsupported payments or other missing operations. List the available API categories before enabling full access.
 
-Явный запрет конкретного действия имеет приоритет над полным доступом; исключения видны рядом с режимом. Кнопки «Остановить все» и отключения отдельного плагина действуют независимо от режимов.
+Explicit denials override full access. Show exceptions beside the mode. Stop all and individual disable controls must work independently of mode.
 
-Глобальное включение полного доступа показывает число затрагиваемых плагинов и предупреждает о будущих установках с наследованием. Изменение глобального режима не перезаписывает индивидуальные исключения. Решения сохраняются локально и явно отображаются в карточке.
+Before enabling global full access, show the number of affected plugins and explain future installations. Preserve overrides when the global mode changes. Store decisions locally and show them in the plugin card.
 
 ```mermaid
 flowchart TD
-    A["Реальный API-запрос"] --> V["Проверить метод, параметры, аккаунт и версию экземпляра"]
-    V --> D{"Есть явный запрет или обязательное ограничение?"}
-    D -->|"Да"| NO["Отклонить с причиной"]
-    D -->|"Нет"| M["Выбрать личный режим либо глобальный"]
-    M --> F{"Полный доступ?"}
-    F -->|"Да"| E["Перепроверить условия и выполнить"]
-    F -->|"Нет"| R{"Режим запоминания и подходящее правило?"}
-    R -->|"Да"| E
-    R -->|"Нет"| Q["Показать фактическое действие"]
-    Q --> U{"Решение пользователя"}
-    U -->|"Отказ"| NO
-    U -->|"Один раз"| E
-    U -->|"Сохранить правило"| S["Показать и сохранить точные границы доступа"]
+    A["Actual API request"] --> V["Validate method, arguments, account and instance generation"]
+    V --> D{"Explicit denial or mandatory restriction?"}
+    D -->|"Yes"| NO["Reject with a reason"]
+    D -->|"No"| M["Resolve individual or global mode"]
+    M --> F{"Full access?"}
+    F -->|"Yes"| E["Recheck conditions and execute"]
+    F -->|"No"| R{"Saved rules mode and matching grant?"}
+    R -->|"Yes"| E
+    R -->|"No"| Q["Show actual action"]
+    Q --> U{"User decision"}
+    U -->|"Deny"| NO
+    U -->|"Once"| E
+    U -->|"Remember"| S["Show and store the exact scope"]
     S --> E
 ```
 
-## 5. Подтверждение реальных действий
+## 5. Confirming actual operations
 
-1. Клиент декодирует запрос и проверяет типы, размеры и доступность операции.
-2. API-модуль формирует типизированное неизменяемое действие: метод, аккаунт, получатель, содержимое и все значимые параметры.
-3. Заголовок и текст окна собираются из этого действия средствами клиента. Описание и имя автора из манифеста не служат доказательством поведения. Текст плагина отображается отдельно как недоверенные сведения.
-4. Решение привязывается к ID запроса, digest пакета и поколению экземпляра. После подтверждения выполняется тот же запрос; подмена параметров исключается.
-5. Перед выполнением повторно проверяются актуальные права, остановка/обновление плагина, лимиты и доступность получателя. Неоднозначные имена чатов сопровождаются ID и аккаунтом.
+1. Decode the request and check types, sizes and operation availability.
+2. Build an immutable typed action containing method, account, recipient, content and all significant parameters.
+3. Generate confirmation text from that action in the client. Display untrusted plugin metadata separately. A manifest name or description is not evidence of behavior.
+4. Bind consent to the request ID, package digest and instance generation. Execute exactly the confirmed request.
+5. Recheck current rights, instance status, updates, quotas and recipient availability. Show IDs and accounts alongside ambiguous chat names.
 
-Для отправки показываются чат, полный текст, наличие вложения, ответ на сообщение и режим уведомления. Для истории — чат и объём данных; для подписки — какие будущие сообщения начнут поступать. Для HTTP — адрес, метод и параметры, которые уходят на сервер. Для действия бота поясняется реальная операция нажатия; неизвестный последующий эффект бота не выдаётся за проверенный.
+For sends, show chat, full text, attachments, reply and notification behavior. For history, show the chat and amount of data. For future subscriptions, describe the messages delivered. For proposed HTTP calls, show destination, method and transmitted parameters. For bot actions, distinguish the actual click from unknown downstream effects.
 
-Режим подтверждений не должен отдавать защищённые данные до решения: это относится к истории, входящим событиям, балансу и файлам, а не только к отправке сообщений. Доступ к потоку входящих событий подтверждается как подписка, а не отдельным окном на каждое сообщение.
+Do not disclose protected information before consent. This includes history and any future events, balances and files. Treat incoming events as a subscription rather than prompting for every message.
 
-Сохранение правила всегда показывает ширину доступа. Примеры:
+Always show the scope of a saved rule. Example scopes for current and proposed features:
 
-- Этот метод, этот чат, точный согласованный текст, не чаще раза в час.
-- Отправлять любой текст в этот чат — только после явного выбора пользователем.
-- Читать историю выбранного чата в установленном диапазоне лимита.
-- HTTP GET на выбранный origin; разрешение всего сайта и точного URL различается явно.
+- This method, chat and exact text, at most once per hour.
+- Any text in this chat only after explicit selection.
+- History for a selected chat within an agreed limit range.
+- HTTP GET for a chosen origin, explicitly distinguishing an entire site from one URL.
 
-Неучтённый параметр не должен автоматически считаться разрешённым. Для вложений и исходных сообщений повторно проверяется идентичность ресурса; если содержимое изменилось, требуется новое решение. Превью файлов строится по зафиксированному ресурсу, а не по изменяемому пути.
+An unspecified parameter must not imply consent. For future attachments and source messages, verify resource identity again and require new approval after changes. Preview a fixed resource rather than a mutable path.
 
-Ожидание подтверждения имеет ограниченную очередь, отмену и отдельный тайм-аут. Оно не расходует бюджет исполнения JS и не вызывает автоматическое повторное выполнение. При закрытом окне приложения появляется индикатор ожидающего решения, без бесконечной серии всплывающих окон. Запросы объединяются визуально только при сохранении отдельных параметров и решений.
+Bound the approval queue, support cancellation and use a separate timeout. Waiting must not consume JS execution time or cause automatic retries. Indicate pending decisions when the window is closed without repeated popups. Only group requests visually if parameters and decisions remain separate.
 
-## 6. API и протокол
+## 6. API and protocol
 
-### Ядро v2
+### Proposed v2 scope (see section 15 for implemented features)
 
-- Жизненный цикл: активация, готовность, остановка, ошибка и очистка обработчиков.
-- Telegram: отправка текста, входящие события, история и базовые действия с сообщениями.
-- Расписание, настройки, собственное хранилище и журнал.
-- HTTP с проверкой URL, разрешений, TLS, редиректов и адресов назначения.
-- Декларативный UI: кнопки, меню сообщений, формы, уведомления и диалоги.
+- Lifecycle: activation, readiness, shutdown, failure and handler cleanup.
+- Telegram: text sending, incoming events, history and basic message actions.
+- Scheduling, settings, private storage and logs.
+- HTTP with URL, permission, TLS, redirect and destination validation.
+- Declarative UI: buttons, message menus, forms, notifications and dialogs.
 
-Файлы, вложения, баланс, Mini Apps, вступление в каналы и действия ботов рассматриваются как отдельные дополнительные модули. Их включение определяется полезными сценариями новой системы; воспроизводить весь старый API не требуется. Произвольный raw MTProto, внутренние указатели клиента и установка нативных зависимостей в v2 не вводятся.
+Files, attachments, balances, Mini Apps, joining channels and bot actions are optional modules. Select them by use case rather than reproducing the entire old API. Do not expose raw MTProto, client pointers or native dependency installation.
 
-Методы, права, валидаторы и представление реального действия описываются в общем реестре. Из него формируются SDK-типы и идентификаторы разрешений; специфическая логика остаётся в API-модуле. Не поддерживать несколько расходящихся списков методов вручную.
+Maintain a common registry of methods, permissions, validators and action representations. Generate SDK types and permission identifiers from it. Keep specialized logic in the relevant module and avoid duplicate method catalogs.
 
 ### IPC
 
-- Отдельные версии формата пакета, API и протокола исполнения; handshake согласует совместимость и возможности.
-- Ограниченные кадры с длиной и JSON-полезной нагрузкой, частичное чтение/запись, очередь с обратным давлением. Журнал не смешивается с транспортом.
-- ID экземпляра, поколение, ID запроса; неподходящие и запоздалые ответы отбрасываются.
-- Ответы структурированы: `code`, сообщение, возможность повтора, `retryAfter` и стадия ошибки.
-- Тайм-ауты запуска, активации, исполнения, API-запроса и ожидания пользователя различаются.
-- Остановка и отзыв прав отменяют ещё не выполненные операции. Уже принятую сервером операцию отменённой не объявлять.
-- Исходящие вызовы исполняются по ограниченной очереди. Глобальные и аккаунтные лимиты не позволяют умножать нагрузку установкой копий плагина.
-- При сетевом разрыве после возможного принятия сообщения возвращается «результат неизвестен»; автоматический повтор не выполняется. Exactly-once не обещается.
+- Version the package, API and runtime protocol independently. Negotiate compatibility and features during the handshake.
+- Use bounded length-prefixed JSON frames with partial reads, writes and backpressure. Keep logs separate from transport.
+- Match instance ID, generation and request ID. Discard late and mismatched responses.
+- Structure errors with `code`, message, retry guidance, `retryAfter` and stage.
+- Separate startup, activation, execution, request and approval deadlines.
+- Cancel outstanding work on stop or revocation. Never describe an operation already accepted by the server as cancelled.
+- Bound outgoing queues. Apply aggregate and per-account limits across plugin copies.
+- If the connection fails after a possible send, report an unknown outcome without automatic retries. Do not promise exactly-once delivery.
 
-Первоначальные бюджеты памяти, времени и очередей устанавливаются по измерениям на тестовых сценариях, а затем закрепляются в спецификации и тестах. Случайные значения не разбрасываются по модулям.
+Measure initial memory, time and queue budgets with test workloads, then capture them in the specification and tests rather than scattering constants across modules.
 
-## 7. Расписание
+## 7. Scheduling
 
-- Поддержать интервалы; расписание по времени суток добавлять после работающих интервалов с явным часовым поясом и поведением при переходах времени.
-- В настройке явно указать первую отправку: сразу либо после периода. По умолчанию — после периода.
-- Интервалы внутри работающего процесса рассчитывать монотонными часами. Для сохранения следующего запуска использовать дату и явную политику восстановления.
-- По умолчанию пропущенные во сне/офлайне тики пропускаются; шквал накопившихся действий не выполняется.
-- Выполнение одного задания не пересекается само с собой. Параллельность иных обработчиков документируется и ограничивается.
-- Сохраняемые задания привязаны к аккаунту, пакету и версии схемы; после обновления/отзыва доступа не запускаются по старому разрешению.
-- «Следующий запуск» показывается, если известен Scheduler. Регистрация таймера не выдаётся за доказательство будущей отправки сообщения.
-- После закрытия GummyGram плагины не работают. Системный фоновый сервис не входит в v2; это явно написано в UI.
-- Долгое ожидание подтверждения не вызывает дополнительный экземпляр той же отправки. FloodWait соблюдается общим диспетчером аккаунта.
+- Start with intervals. Add time-of-day schedules later with explicit time zones and clock transition behavior.
+- Make the first run explicit: immediate or after one period, defaulting to the latter.
+- Measure intervals using a monotonic clock. Persist a timestamp for the next run and define recovery behavior.
+- Skip missed runs during sleep or offline periods instead of replaying a backlog.
+- Never overlap the same job. Document and limit concurrency across different handlers.
+- Bind stored jobs to the account, package and schema version. Do not reuse permissions after updates or revocation.
+- Show the next run only when known. Registration is not evidence of future message delivery.
+- Plugins stop when GummyGram closes. There is no v2 background service. Explain this in the UI.
+- Waiting for approval must not duplicate a send. Respect FloodWait across the account.
 
-## 8. Пакеты, обновления и данные
+## 8. Packages, updates and data
 
-Сохранить расширение `.jelly`. Формат v2: версионированный контейнер с манифестом, JavaScript и ограниченными ресурсами; выбор JSON либо архива принять после проверки действительных потребностей в ресурсах. Если вводится архив, нужны ограничения распаковки, проверка путей, дубликатов и символических ссылок.
+Keep the `.jelly` extension. The proposed versioned package includes a manifest, JavaScript and bounded resources. Choose JSON or an archive based on actual resource needs. If archives are ever introduced, check extraction limits, paths, duplicates and symbolic links.
 
-Манифест задаёт идентификатор, имя, версию, API-диапазон, точку входа, схему настроек и необходимые категории возможностей. Он сообщает намерения автора, но сам не выдаёт права. Незапрошенный метод обрабатывается по реальному запросу и режиму доступа; несовместимый или отсутствующий API возвращает структурированную ошибку.
+The proposed manifest covers ID, name, version, API range, entry point, settings schema and capability categories. It declares intent but grants no access. Evaluate undeclared actions against actual requests and policy. Return structured errors for missing or incompatible APIs.
 
-ID плагина и строка автора не подтверждают личность издателя. Для локальных неподписанных пакетов показывать этот статус; пакет с тем же ID не может незаметно унаследовать доверие только из-за совпадения строки.
+The plugin ID and author string are not proof of identity. Mark local unsigned packages as unverified. Never silently transfer trust because an ID matches.
 
-- Установка сама по себе не запускает код. Повторная установка сравнивает digest и показывает замену.
-- Обновление устанавливается атомарно; сохраняется предыдущий пакет для отката. Новая ревизия проходит явное включение/подтверждение переноса доверия.
-- Личный полный доступ и запомненные правила не переносятся на изменённый код молча. Глобальный полный режим не обходит проверку замены пакета; после подтверждения новой ревизии применяется наследуемый режим.
-- Появление новых категорий API при обновлении клиента требует отдельного решения о расширении ранее выданного полного доступа.
-- Настройки, данные, правила, журналы и лимиты разделены по аккаунтам. Код пакета можно хранить один раз, но состояние экземпляров не объединяется.
-- Сохранение атомарное, с версией схемы и восстановлением после сбоя. Данные неизвестного формата не перезаписываются пустым объектом.
-- Откат обновления нового плагина должен восстанавливать согласованный снимок его кода и состояния; откат к старой системе плагинов не предусматривается.
-- Удаление предлагает явно выбрать удаление пользовательских данных. Экспорт настроек не включает ключи сессии, сохранённые разрешения и полный доступ по умолчанию.
+- Installation alone does not execute code. Compare digests on reinstall and show replacements.
+- Update atomically and retain the previous package for rollback. Require explicit activation of a new revision.
+- Do not silently transfer per-plugin full access or saved rules to changed code. Global full access does not skip replacement checks; inherited policy applies after confirmation.
+- Request fresh consent before expanding previously granted full access to new API categories.
+- Separate settings, data, rules, logs and quotas by account. Code may be shared but instance state must not be merged.
+- Persist atomically with schema versions and crash recovery. Never overwrite an unknown format with empty data.
+- Roll back code and state together. Rollback to the old plugin system is not supported.
+- Offer explicit data removal on uninstall. Settings exports should exclude session keys, saved permissions and full access by default.
 
-## 9. Интерфейс
+## 9. Interface
 
-### Общая страница
+### Overview
 
-Список плагинов с именем, состоянием и коротким результатом последнего действия. Сверху: установка, глобальный режим доступа, ожидающие подтверждения и «Остановить все». Наследуемый/личный режим и полный доступ видны без открытия вложенных настроек.
+List each plugin's name, state and latest action result. Put installation, default access, pending approvals and stop-all controls at the top. Make inherited or individual access and full mode visible without drilling into settings.
 
-### Карточка плагина
+### Plugin card
 
 ```text
-Мой плагин                              Работает
-GummyGram · 1.0.0 · локальный пакет
+My plugin                                Running
+GummyGram | 1.0.0 | Local package
 
-Следующий запуск: сегодня, 21:00
-Последняя отправка: 20:00 — принято Telegram
+Next run: today at 21:00
+Last send: 20:00 - accepted by Telegram
 
-Режим доступа          Как в общих настройках   >
-Сохранённые правила    1 правило                 >
-Настройки                                       >
-Журнал                                          >
-Код, версия и сведения                          >
+Access mode                 Use global settings >
+Saved rules                              1 rule >
+Settings                                        >
+Activity log                                    >
+Source, version and details                     >
 
-                                   [ Остановить ]
+                                         [ Stop ]
 ```
 
-Для универсального плагина «последняя отправка» заменяется фактическим последним действием, а неизвестный следующий запуск не придумывается. Заголовки, вторичные сведения и основной текст имеют явную визуальную иерархию. Длинные названия и подписи переносятся. Дополнительные действия не помещаются все в нижний ряд кнопок.
+For general plugins, replace the last send with the actual last operation. Do not infer an unknown next run. Distinguish headings, secondary information and body text. Wrap long names and labels. Keep secondary actions out of the footer.
 
-Состояния: установлен/выключен, запускается, работает, ожидает подтверждения, остановлен, ошибка. Состояние хранится типом с кодом причины, а локализованный текст формирует UI. Восстановление после сбоя и ожидание доступа не маскируются статусом «Работает».
+States: installed and disabled, starting, running, awaiting approval, stopped and failed. Store typed states with reason codes and localize them in the UI. Do not label recovery or pending approval as running.
 
-Настройки: нормальные поля, переключатели, выбор чатов, сайтов и расписания. JSON — дополнительный редактор. Просмотр кода: моноширинный шрифт, поиск, копирование, номера строк; отображается именно установленная версия, а TypeScript показывается только при наличии соответствующего источника. Журнал различает пользовательские события и диагностику, скрывает чувствительное содержимое по умолчанию.
+Planned settings include fields, toggles, chat, site and schedule selectors, with an optional JSON editor. The source viewer should use monospace text, search, copy and line numbers. Show the installed revision and only show TypeScript when its source exists. Separate user events from diagnostics and hide sensitive details by default.
 
-Ошибки дают понятную причину, код для диагностики и доступное действие: повтор запуска, изменение доступа, открытие журнала. Проверяются клавиатура, фокус, screen reader, светлая/тёмная тема, масштабирование, узкое окно и русская/английская локализация. Полноразмерная визуальная проверка обязательна.
+Errors should include an explanation, a diagnostic code and an action such as retrying startup, changing access or opening the log. Check keyboard control, focus, screen readers, light and dark themes, scaling, narrow windows and both English and Russian. Inspect full-size UI captures.
 
-## 10. Новый SDK и удаление старой системы
+## 10. New SDK and retirement of the old system
 
-- Определить новый API и формат пакета по нужным сценариям, без адаптера API 1 и без поддержки старого IIFE `JellyPlugin.default`.
-- Удалить старые manager/worker/sandbox, интеграцию запуска, SDK runtime, упаковщик, примеры, тесты и документацию в той части, которую заменяет новая система. Общие зависимости других подсистем не удалять.
-- Старые пакеты отклоняются с понятным сообщением о неподдерживаемом формате; не исполняются и не получают старые разрешения. Импорт настроек, правил и состояния старой системы не реализуется.
-- Старые каталоги данных плагинов не используются новым runtime. Их очистку реализовать отдельно в строго ограниченном каталоге плагинов; данные Telegram-аккаунта и пользовательские файлы вне него не затрагивать.
-- Написать нейтральный пример hello под новый SDK. Сквозные проверки расписания и Telegram выполнять тестовыми сценариями с перехватом API. Другие примеры добавлять по выбранному объёму API, без обязательного повторения всех старых примеров.
-- SDK предоставляет типы, упаковку, валидацию и проверку совместимости пакета с клиентом.
-- Тестовый запуск использует подменённые адаптеры действий и явно помечен. Он не доказывает поведение произвольного скрипта во всех будущих условиях.
-- Проверки SDK дополняются тестами настоящего host: Node.js VM не подтверждает совместимость с QuickJS.
-- Документация RU/EN описывает новую установку, доступ, режимы, ограничения и полноценные примеры. Старые инструкции заменяются; руководство по миграции не требуется. Публичные страницы отделены от заметок сопровождающим.
-- Готовые пользовательские `.jelly` в этой рабочей среде складываются в `C:\Users\aver\Documents\JellyPlugins`; это место доставки, не внутренний runtime-каталог клиента.
+- Define the API and package format around actual use cases without an API 1 adapter or legacy `JellyPlugin.default` IIFE support.
+- Retire the old manager, worker, sandbox, launcher integration, runtime, packer, examples, tests and documentation as they are replaced. Preserve shared dependencies.
+- Reject old packages with a clear unsupported-format message. Do not execute them, restore grants or import old settings, rules or state.
+- Do not read legacy plugin directories. Any separate cleanup must be confined to plugin data and leave Telegram accounts and unrelated user files untouched.
+- Include a neutral hello example. Intercept API calls in scheduling and Telegram integration tests. Select additional examples for the supported API rather than recreating every older example.
+- Provide types, packaging, validation and client compatibility checks in the SDK.
+- Label simulated execution clearly and use mock action adapters. A simulation does not establish future behavior of arbitrary scripts.
+- Supplement SDK tests with actual host checks. Node.js VM results do not establish QuickJS compatibility.
+- Maintain English and Russian public documentation for installation, access, modes, limitations and complete examples. Replace old instructions without a migration guide. Keep maintainer notes separate.
+- In this workspace, deliver user-ready `.jelly` packages to `C:\Users\aver\Documents\JellyPlugins`. This is not the internal client runtime directory.
 
-## 11. Этапы и критерии завершения
+## 11. Milestones and acceptance criteria
 
-| Этап | Работа | Обязательный результат |
+| Phase | Work | Required result |
 |---|---|---|
-| 0. Зафиксировать контракт | Новый API и формат пакета, модель режимов, IPC, поддержка платформ и границы удаления старого кода | Документированные контракты, выбранный объём функций и проверяемые критерии без обязательств совместимости с v1 |
-| 1. Host на трёх ОС | QuickJS, handshake, тестовый плагин, платформенный запуск, упаковка и ограничения | Один пакет реально активируется на Windows/Linux/macOS; зависание и выход host не ломают клиент; ограничения проверены |
-| 2. Управление и протокол | Состояния, очереди, отмена, crash recovery, лимиты и ошибки | Готовность после async activation; устаревшие ответы и некорректные кадры отклоняются |
-| 3. Доступ и реальные действия | Глобальный/личный режим, типизированные действия, подтверждения и сохранённые правила | Все сочетания режимов проверены; разрешённый запрос нельзя подменить; чтение данных также контролируется |
-| 4. Основные сценарии | Telegram, расписание, хранилище, настройки и нейтральные проверки | Hello и тестовые сценарии расписания/чтения выполняются одинаково на трёх ОС; новые данные и лимиты сохраняются |
-| 5. Дополнительные API | HTTP и выбранные модули файлов, меню, вложений и других возможностей | Выбранные функции реализованы и проверены; повторять весь старый API не требуется |
-| 6. UI и инструменты | Новый список/карточки, редактор правил, журнал, просмотр кода, SDK и RU/EN | Визуальная и функциональная проверка установленных сборок; диагностика понятна пользователю |
-| 7. Удаление старого кода и выпуск | Завершение замены старой системы, чистая установка, обновления новых пакетов и упаковка | В сборке отсутствует старый путь исполнения; старые пакеты отклоняются; новая система проходит испытания на трёх ОС |
+| 0. Define the contract | API, package format, access model, IPC, platforms and retirement scope | Documented contracts, selected features and measurable criteria without v1 compatibility commitments |
+| 1. Host on three platforms | QuickJS, handshake, test plugin, launcher, packaging and restrictions | Same package activates on Windows, Linux and macOS. Host stalls and exits leave the client functional. Verify restrictions. |
+| 2. Lifecycle and protocol | States, queues, cancellation, recovery, limits and errors | Readiness follows asynchronous activation. Reject stale replies and invalid frames. |
+| 3. Access and actions | Global and per-plugin modes, typed actions, approvals and saved rules | Test every combination. Execute confirmed parameters only and apply policy to reads. |
+| 4. Core scenarios | Telegram, schedules, storage, settings and neutral fixtures | Hello and schedule/read tests behave consistently on all platforms. State and limits persist. |
+| 5. Optional APIs | HTTP and selected file, menu, attachment or other features | Implement and verify the selected scope without recreating the entire old API. |
+| 6. UI and tools | List, cards, rule editor, log, source viewer, SDK and bilingual documentation | Inspect installed builds visually and functionally. Make diagnostics actionable. |
+| 7. Legacy removal and release | Finish replacement, clean install, new package updates and packaging | No old runtime remains. Reject legacy packages and verify v2 on all three platforms. |
 
-Проверки на трёх ОС начинаются с этапа 1 и продолжаются на каждом этапе. Этапы 3–4 включают минимальный рабочий UI; полноценная вёрстка на этапе 6 не откладывает проверку реальных подтверждений. Старый код удаляется по мере замены, а на этапе 7 проверяется отсутствие его интеграции и остатков зависимостей. Миграции и параллельного исполнения двух систем нет.
+Start platform testing in phase 1 and repeat it at every milestone. Use a minimal working UI in phases 3 and 4 so approval testing does not wait for the final layout. Remove legacy components as they are replaced, then check for stale integrations and dependencies in phase 7. No migration or parallel runtimes.
 
 ```mermaid
 flowchart LR
-    A["Новый контракт и границы удаления"] --> B["Host и изоляция на трёх ОС"]
-    B --> C["Жизненный цикл и IPC"]
-    C --> D["Режимы и реальные подтверждения"]
-    D --> E["Основные сценарии и новый SDK"]
-    E --> F["Остальные API и полноценный UI"]
-    F --> G["Удаление старой системы, упаковка и выпуск"]
+    A["Contract and retirement scope"] --> B["Host and isolation on all platforms"]
+    B --> C["Lifecycle and IPC"]
+    C --> D["Access modes and actual approvals"]
+    D --> E["Core scenarios and SDK"]
+    E --> F["Optional APIs and complete UI"]
+    F --> G["Legacy removal, packaging and release"]
 ```
 
-## 12. Проверки перед выпуском
+## 12. Pre-release checks
 
-1. Три ОС, поддерживаемые архитектуры и реальные установочные/portable-пакеты. Host действительно находится в требуемой изоляции; отсутствует доступ к данным аккаунта и прямой сети.
-2. Все комбинации глобального и личного режима; сохранённый отказ; изменение режима при ожидающем запросе; отключение и отзыв прав во время выполнения.
-3. Изменение текста, чата, вложения, параметров HTTP после показа окна; подмена имени пакета; повторное использование ID; обновление пакета с тем же ID и другим кодом.
-4. Чтение истории и подписки не раскрывают содержимое до разрешения. Подписи окон строятся клиентом по проверенным параметрам.
-5. Бесконечный цикл, бесконечная очередь Promise, нехватка памяти, повреждённые/слишком большие кадры, массовые события, медленный получатель IPC, прямой запуск host.
-6. Интервал, сон, изменение системного времени, переход часового пояса, перезапуск, долгое подтверждение, FloodWait и неизвестный результат сетевой операции.
-7. Два аккаунта, два плагина, копии одного плагина; отсутствует перенос данных и разрешений между экземплярами.
-8. Чистая установка новой системы, отказ запуска старых пакетов, отсутствие импорта старых разрешений, повреждённая установка, обновление нового пакета, аварийное завершение, откат нового пакета и полное удаление.
-9. HTTP: TLS, перенаправления, DNS rebinding, loopback/private IP, слишком большой ответ и тайм-аут. Полный режим не отключает неизменяемые ограничения сетевого API.
-10. Визуальный обзор на трёх ОС, разные масштабы/темы/языки, клавиатура и доступность. Нижние кнопки и длинные подписи не накладываются.
+1. Test supported architectures on all three systems using real installed and portable builds. Verify host isolation and absence of direct account data and network access.
+2. Cover every combination of global and personal modes, saved denials, mode changes while awaiting approval, shutdown and revocation during execution.
+3. Confirm consent stays bound to the reviewed text, chat and any future attachments or HTTP parameters. Check display names, reused IDs and updated code under the same ID.
+4. Keep history and any future subscription data private until authorized. Generate confirmation labels from validated parameters in the client.
+5. Verify bounded handling of stalled execution, promise queues, memory pressure, invalid and oversized frames, event bursts, slow IPC consumers and standalone helper launch.
+6. Cover intervals, sleep, clock and time zone changes, restarts, lengthy approvals, FloodWait and unknown network outcomes.
+7. Test two accounts, two plugins and copies of the same plugin. Keep state and permissions separate by instance.
+8. Check clean installation, legacy package rejection without grant import, damaged data, v2 updates, crash recovery, rollback and full uninstall.
+9. If HTTP is introduced, verify TLS, redirect and destination policy, DNS changes, local and private addresses, response limits and timeouts. Full mode must retain mandatory restrictions.
+10. Review the UI on all three systems across scales, themes and languages, including keyboard and accessibility. Check for overlap in footer buttons and long labels.
 
-В CI отдельно показываются результаты SDK, core/host, платформенной интеграции и упаковки. Интерактивные и подписанные сборки проверяются там, где runner предоставляет соответствующее окружение; недоступная проверка обозначается как непроведённая. Локальные правила репозитория о сборке соблюдаются; этот план не меняет их.
+Report SDK, native host and core, platform integration and packaging results separately in CI. Check interactive and signed builds where runners support them, and label unavailable checks as not run. This plan does not override local build rules.
 
-## 13. Первый практический шаг
+## 13. First practical milestone
 
-Выполнить этапы 0–1: минимальный самостоятельный host, нейтральный пакет и проверка активации/остановки/изоляции на трёх ОС. Для первого сквозного сценария использовать тестовый таймер с перехватом API-вызова, без реальной отправки сообщения. Затем подключить подтверждение реальной отправки и проверить выбранные режимы. Дизайн не считать подтверждённым до успешного платформенного прототипа.
+Start with phases 0 and 1: a minimal standalone host, a neutral package and activation, shutdown and isolation checks on all three systems. Begin with an intercepted timer action without sending messages. Then integrate actual send confirmation and verify the selected access modes. Do not treat the design as validated before the platform prototype succeeds.
 
-## 14. Технические источники
+## 14. Technical references
 
-Источники подтверждают доступность механизмов, а не готовность предлагаемой реализации. Совместимость существующего TelegramMessenger fork проверяется отдельно.
+These references establish the availability of platform mechanisms, not the readiness of this implementation. Verify the existing TelegramMessenger fork separately.
 
-- [QuickJS-ng C API](https://quickjs-ng.github.io/quickjs/developer-guide/intro/): runtime/context, исключения, контроль памяти/исполнения и ограничение загрузки недоверенного bytecode.
-- [Windows AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer): запуск и ограничения процесса.
-- [Linux Landlock](https://docs.kernel.org/userspace-api/landlock.html): непривилегированные ограничения доступа и определение доступных механизмов.
-- [Apple App Sandbox](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/EnablingAppSandbox.html): entitlements и различия изоляции дочернего процесса и XPC.
+- [QuickJS-ng C API](https://quickjs-ng.github.io/quickjs/developer-guide/intro/): runtime, context, exceptions, execution and memory controls, and restrictions on loading untrusted bytecode.
+- [Windows AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer): process launch and restrictions.
+- [Linux Landlock](https://docs.kernel.org/userspace-api/landlock.html): unprivileged restrictions and feature detection.
+- [Apple App Sandbox](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/EnablingAppSandbox.html): entitlements and child process versus XPC isolation.
 
-## 15. Ход реализации: 12 ноября 2026 года
+## 15. Implementation status as of November 12, 2026
 
-Новая цепочка подключена к `Main::Session` и настройкам клиента. Старые manager/package/worker/sandbox, встроенный SDK 1 и зависимость плагинов от Qt Qml удалены. Миграции нет; прежние данные не загружаются.
+The new path is integrated with `Main::Session` and client settings. The legacy manager, package module, worker, sandbox, embedded SDK 1 and plugin dependency on Qt Qml were removed. Previous data is not imported.
 
-- Общий контракт версии 2, строгие JS/C++-валидаторы, генерация SDK и bootstrap. Поддерживаются отправка текста, чтение истории, интервалы, локальные storage/settings. HTTP, файлы, меню и декларативные формы остаются отдельным будущим объёмом.
-- Отдельный Qt-free host использует закреплённый QuickJS-ng. Реализованы асинхронная готовность, бюджеты JS/microtasks, транспорт с подтверждением хода и внешний watchdog, ограниченные очереди и поколения экземпляров.
-- Подключены AppContainer/Job Object на Windows, no_new_privs/seccomp на Linux и собственный App Sandbox entitlement на macOS. Native испытания этих реализаций не проведены локально; обход без изоляции отсутствует.
-- В клиенте работают на уровне исходников глобальный/личный режим, сохранённые разрешения и запреты, подтверждение фактического текста и чата, очередь ожидания, тайм-ауты и отзыв. Полный режим распространяется только на реализованный клиентский API. Категории манифеста не предоставляют права.
-- Package/settings/storage/rules сохраняются атомарно одним файлом. Есть один снимок для отката, новые ревизии требуют включения заново. Лимиты аккаунта сохраняются отдельно. Неопределённая отправка не повторяется автоматически; после аварии требуется ручной запуск.
-- Новая страница управления: раздельная типографика, широкое окно исходников с моноширинным шрифтом, перенос длинных подписей, настройки JSON, правила с отдельным удалением, журнал, откат и удаление. Визуальная проверка сборки не проведена.
-- Host включён в CMake, portable/update-пакеты, Windows installer и macOS bundle. Добавлены проверка архитектур и отдельная подпись macOS helper без широких entitlements клиента.
-- `jellyplugins-v2.yml` готовит native host/core/protocol/isolation tests на Linux x64, Windows x64, macOS arm64/x64. Он вызывается release/canary перед сборкой клиента. В Linux test SDK включён ICU, QuickJS submodule инициализируется отдельно. Успешных remote-результатов пока нет.
-- Нейтральный hello сохранён. Пример с периодической отправкой удалён. SDK и RU/EN документация описывают только реально реализованный API 2.
+- A shared v2 contract drives JS and C++ validation, SDK generation and bootstrap generation. Text sending, history reading, intervals, local storage and settings are implemented. HTTP, files, menus and declarative forms remain future work.
+- A separate Qt-free host uses pinned QuickJS-ng. It implements asynchronous readiness, JS and microtask budgets, transport acknowledgements, an external watchdog, bounded queues and instance generations.
+- Windows uses AppContainer and a Job Object, Linux uses no_new_privs and seccomp, and macOS uses a dedicated App Sandbox entitlement. These paths have not been tested natively here. There is no unisolated fallback.
+- Client source includes global and individual modes, saved grants and denials, actual text and chat confirmation, pending requests, timeouts and revocation. Full access applies only to the implemented client API. Manifest categories do not grant access.
+- One atomic file stores the package, settings, storage and rules. There is one rollback snapshot. Changed revisions require reactivation. Account limits persist separately. Unknown sends are not retried automatically. Recovery after a crash requires manual activation.
+- The management page includes distinct text styles, a wide monospace source viewer, wrapped labels, JSON settings, removable rules, logs, rollback and removal. Visual verification is pending.
+- CMake, portable and update packages, the Windows installer and macOS bundle include the helper. Packaging checks architectures and signs the macOS helper separately without the main application's broader entitlements.
+- `jellyplugins-v2.yml` defines native host, core, protocol and isolation checks on Linux x64, Windows x64 and macOS arm64/x64. Release and canary workflows invoke it before client builds. Linux test dependencies include ICU. QuickJS is initialized separately. No successful remote results were recorded at this milestone.
+- The neutral hello example was retained and the recurring send example removed. Public English and Russian documentation covers the implemented API 2 baseline only.
 
-Локально выполняются проверки JS/TypeScript, Python подготовки/упаковки и входов сборки. Это не доказывает компиляцию C++ или работу UI/sandbox. До выпуска обязательны успешные Actions, ручные сценарии реальной отправки/чтения, несколько аккаунтов, сон/перезапуск и подписанные установленные сборки. Необязательные API этапа 5 не входят в текущий базовый набор.
+Local JS, TypeScript, Python packaging and build-input checks do not prove C++ compilation or UI and sandbox behavior. Release requires successful Actions runs, manual read and send scenarios, multiple accounts, sleep and restart checks, and signed installed builds. Optional phase 5 APIs are not part of this baseline.

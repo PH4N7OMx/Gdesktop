@@ -1,6 +1,6 @@
 # JellyPlugins SDK v2
 
-Новая система подключена к исходникам GummyGram. Старые SDK, manager, worker и QJSEngine удалены; миграции API 1 нет. Установленный ранее клиент от изменения исходников не обновляется.
+Write a TypeScript or JavaScript plugin for GummyGram, check the SDK types and package a single `.jelly` file. Node.js and npm are development tools; users do not need them to run a plugin. API 1 packages and permissions are not migrated.
 
 ```powershell
 npm ci
@@ -9,8 +9,8 @@ npm test
 npm run pack:hello
 ```
 
-Результат: `v2/examples/hello/dist/jelly.hello.jelly`. Устанавливается через раздел плагинов в новой сборке. Нейтральный пример только пишет строку в журнал.
+Install `v2/examples/hello/dist/jelly.hello.jelly` in **Settings > Plugins** and enable it. Open the activity log to check activation. For an example with settings, storage and a schedule, run `node v2/pack.mjs v2/examples/counter`. Neither example needs chat access.
 
-[Устройство runtime и сборка](v2/README.md) · [План и статус](../docs/maintainers/jellyplugins-v2-plan.md) · [Русская документация API](../docs/JellyPlugins-documentation/ru/README.md).
+[API reference](../docs/JellyPlugins-documentation/en/api.md) | [Examples](../docs/JellyPlugins-documentation/en/examples.md) | [Runtime and packaging](v2/README.md) | [Implementation plan](../docs/maintainers/jellyplugins-v2-plan.md)
 
-Платформенные проверки и сборки запускаются через GitHub Actions. Успех локальных JS/TypeScript-тестов не подтверждает исполнение native host или интерфейса.
+The SDK tests run without a Telegram account. They do not verify the native helper, OS isolation or client UI. Run the platform checks in GitHub Actions before release.

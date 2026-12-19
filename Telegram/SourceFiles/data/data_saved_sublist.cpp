@@ -24,8 +24,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_unread_things.h"
+#include "jel/jel_settings.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
+
+#include <QtGui/QPainter>
 
 namespace Data {
 namespace {
@@ -53,6 +56,13 @@ SavedSublist::SavedSublist(
 , _readRequestTimer([=] { sendReadTillRequest(); }) {
 	if (parent->parentChat()) {
 		_flags |= Flag::InMonoforum;
+		JelSettings::sendReadMessagesValue(
+			&parent->session()
+		) | rpl::on_next([=](bool enabled) {
+			if (!enabled) {
+				_readRequestTimer.cancel();
+			}
+		}, _lifetime);
 	}
 	subscribeToUnreadChanges();
 }
@@ -615,8 +625,13 @@ void SavedSublist::readTill(
 	if (!IsServerMsgId(tillId)) {
 		return;
 	}
+	const auto send = JelSettings::ghost(&_parent->session()).sendReadMessages();
 	if (unreadMark()) {
-		owner().histories().changeSublistUnreadMark(this, false);
+		if (send) {
+			owner().histories().changeSublistUnreadMark(this, false);
+		} else {
+			setUnreadMark(false);
+		}
 	}
 	const auto was = computeInboxReadTillFull();
 	const auto now = tillId;
@@ -636,7 +651,9 @@ void SavedSublist::readTill(
 		|| !unreadCount.has_value();
 	if (was < now || (fast && now == was)) {
 		setInboxReadTill(now, unreadCount);
-		if (!_readRequestTimer.isActive()) {
+		if (!send) {
+			_readRequestTimer.cancel();
+		} else if (!_readRequestTimer.isActive()) {
 			_readRequestTimer.callOnce(fast ? 0 : kReadRequestTimeout);
 		} else if (fast && _readRequestTimer.remainingTime() > 0) {
 			_readRequestTimer.callOnce(0);
@@ -647,7 +664,7 @@ void SavedSublist::readTill(
 
 void SavedSublist::sendReadTillRequest() {
 	const auto parentChat = _parent->parentChat();
-	if (!parentChat) {
+	if (!parentChat || !JelSettings::ghost(&_parent->session()).sendReadMessages()) {
 		return;
 	}
 	if (_readRequestTimer.isActive()) {
@@ -945,7 +962,7 @@ int SavedSublist::chatListNameVersion() const {
 }
 
 void SavedSublist::paintUserpic(
-		Painter &p,
+		QPainter &p,
 		Ui::PeerUserpicView &view,
 		const Dialogs::Ui::PaintContext &context) const {
 	_sublistHistory->paintUserpic(p, view, context);

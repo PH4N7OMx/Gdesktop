@@ -1,27 +1,27 @@
 # JellyPlugins: maintainer notes
 
-Новая реализация API 2 подключена к исходникам клиента; native и визуальные испытания ещё предстоят. [План и статус](jellyplugins-v2-plan.md), [схема и команды SDK](../../jellyplugins/v2/README.md), [RU/EN API](../JellyPlugins-documentation/README.md).
+The v2 implementation is integrated in source. Native execution and UI validation are separate release checks. See the [implementation plan](jellyplugins-v2-plan.md), [SDK architecture](../../jellyplugins/v2/README.md) and [public documentation](../JellyPlugins-documentation/README.md).
 
-## Границы компонентов
+## Component boundaries
 
-| Компонент | Назначение |
+| Component | Responsibility |
 |---|---|
-| `jellyplugins/v2/contract.json` | Методы, нормализация, бюджеты и генерация SDK/bootstrap/native-каталога |
-| `v2/host` | Отдельный Qt-free QuickJS executable, IPC и обязательная изоляция |
-| `v2/client` | Launcher, Supervisor, проверка реальных действий, политика, Scheduler и Store |
-| `plugin_service` | Экземпляры по аккаунтам, подтверждения, состояние, лимиты и обновления |
-| `plugin_telegram` | Telegram bridge после решения политики, без автоматических повторов |
-| `settings_plugins` | Управление и подтверждение фактических операций |
+| `jellyplugins/v2/contract.json` | Methods, normalization, budgets and inputs to SDK, bootstrap and native catalog generation |
+| `v2/host` | Dedicated Qt-free QuickJS executable, IPC and mandatory isolation |
+| `v2/client` | Launcher, supervisor, action validation, policy, scheduling and persistence |
+| `plugin_service` | Per-account instances, approvals, state, limits and updates |
+| `plugin_telegram` | Telegram operations after policy evaluation, without automatic retries |
+| `settings_plugins` | Management UI and confirmation of actual operations |
 
-Старые manager/package/worker/sandbox, QJSEngine bootstrap и SDK 1 удалены. Остаточные данные прежней установки не читаются. Нет совместимого режима или переноса разрешений.
+The old manager, package reader, worker, sandbox, QJSEngine bootstrap and v1 SDK are no longer used. There is no compatibility mode, legacy data import or permission migration.
 
-## Подготовка выпуска
+## Release preparation
 
-`release.yml` и `canary.yml` сначала вызывают `jellyplugins-v2.yml`: Windows x64, Linux x64, macOS arm64 и x64. QuickJS инициализируется из вложенного widget-sandbox submodule. SDK проверяется без установки npm в продукт. Qt SDK нужен только native client tests; host зависит от QuickJS и системных библиотек.
+`release.yml` and `canary.yml` call `jellyplugins-v2.yml` first. The matrix covers Windows x64, Linux x64 and macOS arm64/x64. QuickJS comes from a nested widget-sandbox submodule. The product does not require npm. Native client tests use Qt Core; the host uses QuickJS and system libraries.
 
-Host копируется CMake в `jelly-runtime` или `Contents/Helpers`; он включён в portable, updater и Inno Setup. `verify_jelly_runtime.py` проверяет наличие, executable bit и архитектуры перед упаковкой. macOS подписывается через `sign_jelly_host.py`: helper имеет только app-sandbox, корневая подпись обновляется после отдельной подписи helper. Нельзя заменить это обычным `codesign --deep` с широкими entitlements клиента.
+CMake copies the helper to `jelly-runtime` or `Contents/Helpers`. Portable packages, updates and Inno Setup include it. `verify_jelly_runtime.py` checks presence, executable permissions and architectures before packaging. On macOS, `sign_jelly_host.py` signs the helper with only App Sandbox, then updates the outer signature. Do not use `codesign --deep` with the client's broader entitlements instead.
 
-Проверять без сборки:
+Run these checks without building the client:
 
 ```sh
 python Telegram/build/validate_build_inputs.py
@@ -32,10 +32,10 @@ npm run check --prefix jellyplugins
 npm test --prefix jellyplugins
 ```
 
-Репозиторий запрещает локальную сборку через AGENTS.md. Native tests и полный клиент проверяются в Actions. Успех текстовых/SDK-тестов не является свидетельством native-успеха.
+Follow `AGENTS.md` and leave native and full client builds to Actions. Passing SDK and source checks does not establish native readiness.
 
-## Ручные проверки
+## Manual checks
 
-Проверить фактический текст/чат/аккаунт до отправки, чтение истории только после согласия, сочетания режимов, смену параметров и отзыв прав. Проверить неизвестный результат отправки без повторов, FloodWait, несколько аккаунтов, интервалы после сна, чистую установку, обновление/откат, аварийный запуск и удаление. Проверить установленный/portable/bundle helper под обычным пользователем, подпись macOS, длинные строки, темы, масштабы и клавиатуру.
+Review the actual account, chat and text before sending. Check consent before reading, mode combinations, parameter changes and revocation. Cover uncertain outcomes without retries, FloodWait, account switching, wake from sleep, clean installation, updates, rollback, crash recovery and removal. Verify the installed, portable and bundled helper as a standard user, macOS signing, long strings, themes, scaling and keyboard access.
 
-Публичная документация в `docs/JellyPlugins-documentation` обновлена локально под API 2. Публикация на [GitBook](https://jellygram.gitbook.io/jelly-plugins/) выполняется отдельно; изменение файлов не обновляет сайт автоматически.
+Public API pages live in `docs/JellyPlugins-documentation`. Local edits do not publish the [GitBook site](https://jellygram.gitbook.io/jelly-plugins/).

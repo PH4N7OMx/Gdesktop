@@ -34,9 +34,20 @@ ViewsManager::ViewsManager(not_null<ApiWrap*> api)
 , _api(&api->instance())
 , _incrementTimer([=] { viewsIncrement(); })
 , _pollTimer([=] { sendPollRequests(); }) {
+	JelSettings::sendReadMessagesValue(
+		_session
+	) | rpl::on_next([=](bool enabled) {
+		if (!enabled) {
+			_incrementTimer.cancel();
+			_toIncrement.clear();
+		}
+	}, _lifetime);
 }
 
 void ViewsManager::scheduleIncrement(not_null<HistoryItem*> item) {
+	if (!JelSettings::ghost(_session).sendReadMessages()) {
+		return;
+	}
 	auto peer = item->history()->peer;
 	auto i = _incremented.find(peer);
 	if (i != _incremented.cend()) {

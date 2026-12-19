@@ -60,6 +60,13 @@ jobs:
           python3 -m unittest discover -s Telegram/build/tests
           python3 Telegram/build/patch_codegen.py
 
+      - name: Check search, duplicate groups, ghost settings and archive
+        run: |
+          python3 Telegram/SourceFiles/jel/features/search/tests/run_search_filters_test.py
+          python3 Telegram/SourceFiles/jel/features/filters/tests/run_duplicate_group_test.py
+          python3 Telegram/SourceFiles/jel/utils/tests/run_ghost_settings_test.py
+          python3 Telegram/SourceFiles/jel/data/tests/run_message_archive_test.py
+
       - name: Patch tgcalls CryptoHelper for Xcode 16 / Clang
         run: |
           python3 -c "
@@ -160,6 +167,7 @@ jobs:
           ${{ env.IMAGE_TAG }} \
           env -u CCACHE_DISABLE \
           /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+          -D GUMMYGRAM_PORTABLE_HELPERS=ON \
           -D TDESKTOP_API_ID=2040 \
           -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627
 
@@ -186,12 +194,12 @@ jobs:
             BIN_DIR=$(dirname "$BIN_PATH")
             cd "$BIN_DIR"
             python3 "$GITHUB_WORKSPACE/Telegram/build/verify_jelly_runtime.py" .
-            FILES="$BIN_NAME jelly-runtime"
-            test -d TelegramHelpers && FILES="$FILES TelegramHelpers"
+            test -x TelegramHelpers/TelegramWidgetHelper
+            FILES="$BIN_NAME jelly-runtime TelegramHelpers"
             test -f Updater && FILES="$FILES Updater"
             tar -czvf Linux.tar.gz $FILES
             if [ "$(realpath .)" != "$(realpath $GITHUB_WORKSPACE/out/Release)" ]; then
-              cp Linux.tar.gz "$GITHUB_WORKSPACE/out/Release/Linux.tar.gz" || true
+              cp Linux.tar.gz "$GITHUB_WORKSPACE/out/Release/Linux.tar.gz"
             fi
           else
             echo "Error: Binary not found under out/"
@@ -218,12 +226,12 @@ jobs:
       CMAKE_PREFIX_PATH: "/opt/homebrew:/opt/homebrew/opt/ffmpeg@6:/opt/homebrew/opt/openal-soft:/opt/homebrew/opt/openssl@3"
       PKG_CONFIG_PATH: "/opt/homebrew/opt/ffmpeg@6/lib/pkgconfig:/opt/homebrew/opt/openal-soft/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig:/opt/homebrew/opt/opus/lib/pkgconfig:/opt/homebrew/lib/pkgconfig:/opt/homebrew/share/pkgconfig"
       TDE2E: "51743dfd01dff6179e2d8f7095729caa4e2222e9"
-      TLOTTIE: "92df98dc20"
+      TLOTTIE: "92df98dc209bc39b1e567ec74a8c86a0af5239de"
       WALLET_ENGINE: "e59e0d89d7ee90c388bf36e3334c5b276f396697"
       RUST_TOOLCHAIN: "1.96.1"
-      DESKTOP_PATCHES: "b6ab1d68dcb0ddff1f03628c110efc24db123c87"
+      DESKTOP_PATCHES: "9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b"
       RNNOISE: "70f1d256acd4b34a572f999a05c87bf00b67730d"
-      WEBRTC: "2ae9991a7f2278395f9716a2152e61b3cfed7a7a"
+      WEBRTC: "b0f60203a4348eb4062346a18276170a499f9234"
       MANUAL_CACHING: "2"
       CCACHE_MAXSIZE: "2G"
       CCACHE_SLOPPINESS: "pch_defines,time_macros"
@@ -257,7 +265,7 @@ jobs:
 
       - name: Install dependencies via Homebrew
         run: |
-          libs="autoconf automake boost ccache cmake libtool ninja pkg-config python ada-url ffmpeg@6 jpeg-xl libavif libheif minizip openal-soft openh264 openssl@3 opus qtbase qtimageformats qtshadertools qtsvg xz"
+          libs="autoconf automake boost ccache cmake libtool ninja pkg-config python ada-url dav1d ffmpeg@6 jpeg-xl libavif libheif minizip openal-soft openh264 openssl@3 opus qtbase qtimageformats qtshadertools qtsvg xz"
           # Runner images may link OpenSSL 1.1 into paths needed by newer dependencies.
           if brew list --versions openssl@1.1 >/dev/null 2>&1; then
             brew unlink openssl@1.1
@@ -404,9 +412,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.LibrariesPath }}/local/tdesktop_rust
-          key: ${{ runner.os }}-tdesktop-rust-${{ env.TLOTTIE }}-${{ env.WALLET_ENGINE }}-${{ env.RUST_TOOLCHAIN }}-${{ env.DESKTOP_PATCHES }}-${{ env.CACHE_KEY }}
+          key: ${{ runner.os }}-tdesktop-rust-${{ hashFiles('Telegram/build/prepare/prepare.py') }}-${{ env.RUST_TOOLCHAIN }}-${{ env.DESKTOP_PATCHES }}-${{ env.CACHE_KEY }}
 
-      - name: Build wallet engine and tlottie
+      - name: Build combined Rust libraries
         if: steps.cache-rust-libs.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$LibrariesPath"
@@ -420,22 +428,41 @@ jobs:
           git clone https://github.com/i582/wallet-engine.git
           git -C wallet-engine checkout "$WALLET_ENGINE"
           git -C wallet-engine apply "$PATCH_FILE"
+          for lib in tinyasr tinylid tmath tmarkdown; do
+            owner=desktop-app
+            if [[ "$lib" == tiny* ]]; then owner=dkaraush; fi
+            revision=$(sed -n "s/^${lib}Revision = '\\([0-9a-f]*\\)'/\\1/p" "$GITHUB_WORKSPACE/Telegram/build/prepare/prepare.py")
+            test "${#revision}" = 40
+            git init "$lib"
+            git -C "$lib" remote add origin "https://github.com/$owner/$lib.git"
+            if [[ "$lib" == tinyasr ]]; then git -C "$lib" sparse-checkout set --cone include src; fi
+            git -C "$lib" fetch --depth=1 --filter=blob:none origin "$revision"
+            git -C "$lib" checkout --detach FETCH_HEAD
+          done
           cargo new --lib --vcs none tdesktop_rust
           cd tdesktop_rust
-          printf 'pub use ::tlottie;\npub use ::wallet_engine;\n' > src/lib.rs
-          cargo add --path ../tlottie --features c-api
-          cargo add --path ../wallet-engine
-          cargo rustc --lib --release --crate-type staticlib --crate-type cdylib --target aarch64-apple-darwin \
+          printf 'pub use ::%s;\n' tlottie wallet_engine tinyasr tinylid tmath_c tmarkdown_c > src/lib.rs
+          cp ../patches/tdesktop_rust/Cargo.{toml,lock} .
+          cargo rustc --locked --lib --release --crate-type staticlib --crate-type cdylib --target aarch64-apple-darwin \
             --config "profile.release.opt-level='z'" \
             --config "profile.release.lto='thin'" \
             --config "profile.release.codegen-units=1" \
             --config "profile.release.panic='unwind'" \
             --config "profile.release.package.tlottie.opt-level=3" \
+            --config "profile.release.package.tinyasr.opt-level=3" \
+            --config "profile.release.package.tinylid.opt-level=3" \
+            --config "profile.release.package.tmath.opt-level=3" \
+            --config "profile.release.package.tmarkdown.opt-level=3" \
+            --config "profile.release.build-override.strip=false" \
             -- --print native-static-libs
           PREFIX="$LibrariesPath/local/tdesktop_rust"
           mkdir -p "$PREFIX/lib" "$PREFIX/include/tlottie" "$PREFIX/include/wallet_engine"
           cp target/aarch64-apple-darwin/release/libtdesktop_rust.a "$PREFIX/lib/"
-          cp ../tlottie/include/tlottie.h "$PREFIX/include/tlottie/"
+          for lib in tlottie tinyasr tinylid tmath tmarkdown; do
+            mkdir -p "$PREFIX/include/$lib"
+            cp "../$lib/include/$lib.h" "$PREFIX/include/$lib/"
+          done
+          cp -R ../tmath/replay/. "$PREFIX/include/tmath/"
           cargo run --manifest-path ../wallet-engine/bindgen/cpp/bindgen/Cargo.toml --locked -- \
             --library --out-dir "$PREFIX/include/wallet_engine" \
             target/aarch64-apple-darwin/release/libtdesktop_rust.dylib
@@ -517,12 +544,13 @@ jobs:
 
       - name: Package macOS DMG
         run: |
-          APP_PATH=$(find build -name "*.app" -maxdepth 2 -type d | head -n 1)
+          APP_PATH=$(find build -maxdepth 2 -type d -name "*.app" -print -quit)
           if [ -n "$APP_PATH" ]; then
             APP_NAME=$(basename "$APP_PATH")
             echo "Found $APP_NAME at $APP_PATH"
             /opt/homebrew/opt/qtbase/bin/macdeployqt "$APP_PATH" || macdeployqt "$APP_PATH"
             python3 Telegram/build/verify_jelly_runtime.py "$APP_PATH" --bundle
+            test -x "$APP_PATH/Contents/Helpers/TelegramWidgetHelper"
             python3 Telegram/build/sign_jelly_host.py --bundle "$APP_PATH" --identity -
             mkdir -p out/Release
             hdiutil create -volname "GummyGram" -srcfolder "$APP_PATH" -ov -format UDZO out/Release/macOS.dmg
@@ -790,6 +818,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'JellyPlugins host verification failed.' }
           Copy-Item -LiteralPath (Join-Path $output 'jelly-runtime') -Destination $package -Recurse
           $modules = Join-Path $output 'modules'
+          if (-not (Test-Path -LiteralPath (Join-Path $modules 'x64\TelegramWidgetHelper.exe') -PathType Leaf)) {
+            throw 'The Windows widget helper is missing.'
+          }
           $directXCompiler = Join-Path $modules 'x64\d3d\d3dcompiler_47.dll'
           if (-not (Test-Path -LiteralPath $directXCompiler -PathType Leaf)) {
             throw "Required DirectX compiler was not found in $directXCompiler."
@@ -807,3 +838,10 @@ jobs:
           path: ${{ runner.temp }}/GummyGram-Windows/
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    needs: [build-linux, build-macos, build-windows]
+    if: github.repository == 'PH4N7OMx/Gdesktop' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-release.yml

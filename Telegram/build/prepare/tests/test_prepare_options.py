@@ -20,7 +20,7 @@ def functions(platform='win64', options=()):
         re=re, os=os, keysLoc='cache_keys',
         win=platform != 'mac', win32=platform == 'win32',
         win64=platform == 'win64', winarm=platform == 'winarm',
-        mac=platform == 'mac', options=options, qt='6.12.0',
+        mac=platform == 'mac', options=options, qt='6.12.1',
         branch='v$QT', rustToolchain='1.90.0', modifiedEnv={},
         scriptPath=str(SOURCE.parent),
         qtAngleCmake=str(SOURCE.parents[3] / 'cmake/external/angle/qt.cmake'),
@@ -36,7 +36,9 @@ def functions(platform='win64', options=()):
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id in {
                         'macBreakpadBuild', 'rustToolchain',
-                        'tlottieRevision', 'walletEngineRevision'}:
+                        'tlottieRevision', 'walletEngineRevision',
+                        'tinyasrRevision', 'tinylidRevision',
+                        'tmathRevision', 'tmarkdownRevision'}:
                     namespace[target.id] = ast.literal_eval(node.value)
     names = {'filterByPlatform', 'removeDir', 'setVar', 'dependencyGroup',
              'keyPath', 'checkCacheKey', 'runStages'}
@@ -61,9 +63,9 @@ class PrepareOptionsTests(unittest.TestCase):
     def test_windows_qt_selection_matches_upstream_default(self):
         source = SOURCE.parents[1] / 'qt_version.py'
         for arch, arguments, expected in (
-                ('x64', [], '6.12.0'),
-                ('x86', [], '6.12.0'),
-                ('arm', [], '6.12.0')):
+                ('x64', [], '6.12.1'),
+                ('x86', [], '6.12.1'),
+                ('arm', [], '6.12.1')):
             environment = {}
             namespace = dict(
                 sys=types.SimpleNamespace(platform='win32', argv=arguments),
@@ -108,7 +110,7 @@ class PrepareOptionsTests(unittest.TestCase):
     def test_windows_qt6_does_not_prepare_legacy_plugin_engine(self):
         for platform in ('win32', 'win64', 'winarm'):
             recipes = [commands for name, commands in stage_commands(platform, ('skip-debug',))
-                if name == 'qt_6.12.0' and '-feature-c++20' in commands]
+                if name == 'qt_6.12.1' and '-feature-c++20' in commands]
             self.assertEqual(len(recipes), 1)
             with self.subTest(platform=platform):
                 commands = recipes[0]

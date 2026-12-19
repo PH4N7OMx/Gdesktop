@@ -20,6 +20,7 @@ QImage loadPreview(const QString& name);
 
 QString currentAppLogoName();
 QImage currentAppLogo();
+QImage currentAppLogoForSize(int pixels);
 QImage currentAppLogoPad();
 
 }

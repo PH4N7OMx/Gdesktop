@@ -503,8 +503,7 @@ void Manager::doMaybeFlashBounce(Fn<void()> flashBounce) {
 }
 
 void Manager::doUpdateAll() {
-	const auto locked = Core::App().passcodeLocked()
-		|| JelSettings::getInstance().streamerMode();
+	const auto locked = Core::App().passcodeLocked();
 	auto unlinked = false;
 	for (const auto &notification : _notifications) {
 		if (locked

@@ -332,7 +332,6 @@ void Application::run() {
 	JelSettings::getInstance().streamerModeValue(
 	) | rpl::on_next([=](bool enabled) {
 		JelFeatures::StreamerMode::apply(enabled);
-		_notifications->updateAll();
 		updateWindowTitles();
 	}, _lifetime);
 

@@ -42,6 +42,7 @@
 #include "styles/style_jel_icons.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
+#include "tgw/tgw_storage.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
@@ -111,10 +112,23 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 		const auto done = [=](const MTPmessages_AffectedMessages &result)
 		{
 			session->api().applyAffectedMessages(peer, result);
-			if (peer->isChannel()) {
-				session->data().processMessagesDeleted(peer->id, ids);
-			} else {
-				session->data().processNonChannelMessagesDeleted(ids);
+			Tgw::ClearMessagesStorage(session, peer->id, ids);
+			auto &data = session->data();
+			const auto history = data.history(peer);
+			auto remove = std::vector<not_null<HistoryItem*>>();
+			for (const auto &id : ids) {
+				history->rememberDeletedMessage(id.v);
+				if (const auto item = data.message(peer, id.v)) {
+					if (item->isDeleted()) {
+						JelMessages::removeDeletedMessage(item);
+					}
+					remove.push_back(item);
+				}
+			}
+			data.destroyMessagesWithCacheCleanup(remove);
+			data.sendHistoryChangeNotifications();
+			if (!history->chatListMessageKnown()) {
+				history->requestChatListMessage();
 			}
 			const auto deleted = index + ids.size();
 			DEBUG_LOG(("Deleted batch %1, total deleted %2/%3").arg(batch).arg(deleted).arg(collected->size()));

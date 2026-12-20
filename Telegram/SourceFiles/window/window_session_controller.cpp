@@ -1431,6 +1431,7 @@ void SessionNavigation::showRepliesForMessage(
 				commentId,
 				params.highlight);
 			memento->setFromTopic(topic);
+			memento->setSilentMissingMessage(params.silentMissingMessage);
 			memento->setVideoTimestamp(params.videoTimestamp);
 			showSection(std::move(memento), params);
 			return;
@@ -1521,6 +1522,7 @@ void SessionNavigation::showRepliesForMessage(
 					data.vread_inbox_max_id().value_or_empty(),
 					data.vunread_count().v,
 					data.vread_outbox_max_id().value_or_empty());
+				memento->setSilentMissingMessage(params.silentMissingMessage);
 				memento->setVideoTimestamp(params.videoTimestamp);
 				showSection(std::move(memento), params);
 			}

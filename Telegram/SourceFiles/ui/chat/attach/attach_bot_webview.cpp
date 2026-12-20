@@ -14,7 +14,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/random.h"
 #include "core/file_utilities.h"
 #include "core/shortcuts.h"
-#include "jel/features/streamer_mode/streamer_mode.h"
 #include "lang/lang_keys.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_bot_downloads.h"
@@ -397,10 +396,9 @@ void LogNativeMessageRejected(
 	return ::Platform::IsWayland();
 }
 
-[[nodiscard]] QString MiniAppWindowTitle(const QString &title) {
-	return tr::lng_credits_box_history_entry_miniapp(tr::now)
-		+ u": "_q
-		+ title;
+[[nodiscard]] QString MiniAppWindowTitle(const QString &title, bool streaming) {
+	const auto label = tr::lng_credits_box_history_entry_miniapp(tr::now);
+	return streaming ? label : label + u": "_q + title;
 }
 
 [[nodiscard]] QSize PanelInnerSize() {
@@ -1277,14 +1275,6 @@ Panel::Panel(Args &&args)
 
 	_widget->setInnerSize(PanelInnerSize(), true);
 
-	const auto panel = _widget.get();
-	args.title = JelFeatures::StreamerMode::windowTitle(std::move(args.title));
-	rpl::duplicate(
-		args.title
-	) | rpl::on_next([=](const QString &title) {
-		panel->window()->setWindowTitle(MiniAppWindowTitle(title));
-	}, panel->lifetime());
-
 	const auto params = _delegate->botThemeParams();
 	updateColorOverrides(params);
 
@@ -1852,7 +1842,7 @@ void Panel::sendExternalShellBootstrap() {
 		{ u"url"_q, _externalUrl },
 		{ u"sameOrigin"_q, bool(_sameOrigin) },
 		{ u"title"_q, _externalTitle },
-		{ u"windowTitle"_q, MiniAppWindowTitle(_externalTitle) },
+		{ u"windowTitle"_q, _widget->window()->windowTitle() },
 		{ u"metrics"_q, LinuxShell::Metrics() },
 		{ u"colors"_q, LinuxShell::ColorPayload(externalShellColors(params)) },
 		{ u"backVisible"_q, _externalBackVisible },
@@ -2742,17 +2732,24 @@ void Panel::sendContentSafeArea() {
 }
 
 void Panel::setTitle(rpl::producer<QString> title) {
-	if (!_externalShell) {
-		_widget->setTitle(std::move(title));
-		return;
-	}
-	std::move(title) | rpl::on_next([=](const QString &title) {
+	rpl::combine(
+		rpl::duplicate(title),
+		JelSettings::getInstance().streamerModeValue()
+	) | rpl::on_next([=](const QString &title, bool streaming) {
+		const auto windowTitle = MiniAppWindowTitle(title, streaming);
+		_widget->window()->setWindowTitle(windowTitle);
+		if (!_externalShell) {
+			return;
+		}
 		_externalTitle = title;
 		sendExternalShellMethod("setTitle", {
 			{ u"title"_q, title },
-			{ u"windowTitle"_q, MiniAppWindowTitle(title) },
+			{ u"windowTitle"_q, windowTitle },
 		});
 	}, _widget->lifetime());
+	if (!_externalShell) {
+		_widget->setTitle(std::move(title));
+	}
 }
 
 void Panel::sendDataMessage(const QJsonObject &args) {

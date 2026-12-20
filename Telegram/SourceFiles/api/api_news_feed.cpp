@@ -353,7 +353,8 @@ void NewsFeed::requestForYou(int limit) {
 }
 
 void NewsFeed::requestAds(Fn<void(Data::SponsoredForNews&&)> done) {
-	if (_adsRequestId || _adsFinished || !_query.isEmpty()) {
+	if (_adsRequestId || _adsFinished || !_query.isEmpty()
+		|| JelSettings::getInstance().disableAds()) {
 		return;
 	}
 	using Flag = MTPfeed_getSponsoredMessages::Flag;
@@ -373,6 +374,13 @@ void NewsFeed::requestAds(Fn<void(Data::SponsoredForNews&&)> done) {
 			done(Data::SponsoredForNews());
 		}
 	}).handleAllErrors().send();
+}
+
+void NewsFeed::cancelAds() {
+	if (_adsRequestId) {
+		_api.request(base::take(_adsRequestId)).cancel();
+	}
+	_adsFinished = false;
 }
 
 bool NewsFeed::loading() const {

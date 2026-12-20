@@ -253,7 +253,18 @@ void NewsList::installFeed(std::unique_ptr<Api::NewsFeed> feed) {
 		}, _dataLifetime);
 		setupTranslator();
 	}
-	requestAds();
+	JelSettings::getInstance().disableAdsValue(
+	) | rpl::on_next([=](bool disabled) {
+		if (!disabled) {
+			requestAds();
+			return;
+		}
+		_feed->cancelAds();
+		_adsReach = 0;
+		if (_ads) {
+			mutate([&] { _ads = nullptr; });
+		}
+	}, _dataLifetime);
 }
 
 void NewsList::reload() {

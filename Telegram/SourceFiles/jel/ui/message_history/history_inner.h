@@ -173,6 +173,11 @@ protected:
 private:
 	using Element = HistoryView::Element;
 
+	struct OriginalIds {
+		MsgId message;
+		MsgId topicRoot;
+	};
+
 	enum class Direction
 	{
 		Up,
@@ -278,7 +283,7 @@ private:
 	std::set<uint64> _messageIds;
 	std::map<not_null<const HistoryItem*>, not_null<Element*>> _itemsByData;
 	base::flat_map<not_null<const HistoryItem*>, TimeId> _itemDates;
-	base::flat_map<not_null<const HistoryItem*>, MsgId> _originalIds;
+	base::flat_map<not_null<const HistoryItem*>, OriginalIds> _originalIds;
 	base::flat_set<FullMsgId> _animatedStickersPlayed;
 	base::flat_map<not_null<PeerData*>, Ui::PeerUserpicView> _userpics;
 	base::flat_map<not_null<PeerData*>, Ui::PeerUserpicView> _userpicsCache;

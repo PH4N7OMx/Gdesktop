@@ -1321,7 +1321,6 @@ Manager::DisplayOptions Manager::getNotificationOptions(
 		HistoryItem *item,
 		Data::ItemNotificationType type) const {
 	const auto hideEverything = Core::App().passcodeLocked()
-		|| JelSettings::getInstance().streamerMode()
 		|| forceHideDetails();
 	const auto view = Core::App().settings().notifyView();
 	const auto peer = item ? item->history()->peer.get() : nullptr;
@@ -1505,9 +1504,6 @@ Manager::ContextId Manager::SublistContextId(
 TextWithEntities Manager::addTargetAccountName(
 		TextWithEntities title,
 		not_null<Main::Session*> session) {
-	if (JelSettings::getInstance().streamerMode()) {
-		return title;
-	}
 	const auto add = [&] {
 		for (const auto &[index, account] : Core::App().domain().accounts()) {
 			if (const auto other = account->maybeSession()) {

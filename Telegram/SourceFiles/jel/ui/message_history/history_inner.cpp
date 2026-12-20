@@ -826,7 +826,10 @@ void InnerWidget::addMessages(Direction direction, const std::vector<JelMessageB
 				_itemDates.emplace(item->data(), sentDate);
 			}
 			if (!_messageId) {
-				_originalIds.emplace(item->data(), realId);
+				_originalIds.emplace(item->data(), OriginalIds{
+					.message = realId,
+					.topicRoot = message.topicId ? message.topicId : _topicId,
+				});
 			}
 			_messageIds.emplace(id);
 			_itemsByData.emplace(item->data(), item.get());
@@ -1373,15 +1376,35 @@ void InnerWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 
 	if (view && !_messageId) {
 		const auto i = _originalIds.find(view->data());
-		if (i != _originalIds.end() && JelMessages::hasRevisions(_peer, i->second)) {
-			const auto messageId = i->second;
-			_menu->addAction(
-				tr::jel_EditsHistoryMenuText(tr::now),
-				crl::guard(this, [=] {
-					_controller->showSection(
-						std::make_shared<SectionMemento>(_peer, messageId, 0));
-				}),
-				&st::jelEditsHistoryIcon);
+		if (i != _originalIds.end()) {
+			const auto ids = i->second;
+			if (IsServerMsgId(ids.message)) {
+				_menu->addAction(
+					tr::lng_reply_show_in_chat(tr::now),
+					crl::guard(this, [=] {
+						auto params = Window::SectionShow();
+						params.silentMissingMessage = true;
+						if (ids.topicRoot && _history->isForum()) {
+							_controller->showRepliesForMessage(
+								_history, ids.topicRoot, ids.message, params);
+						} else if (const auto item = session().data().message(
+								_peer, ids.message)) {
+							_controller->showMessage(item, params);
+						} else {
+							_controller->showPeerHistory(_peer, params, ids.message);
+						}
+					}),
+					&st::menuIconShowInChat);
+			}
+			if (JelMessages::hasRevisions(_peer, ids.message)) {
+				_menu->addAction(
+					tr::jel_EditsHistoryMenuText(tr::now),
+					crl::guard(this, [=] {
+						_controller->showSection(
+							std::make_shared<SectionMemento>(_peer, ids.message, 0));
+					}),
+					&st::jelEditsHistoryIcon);
+			}
 		}
 	}
 	if (_menu->empty()) {

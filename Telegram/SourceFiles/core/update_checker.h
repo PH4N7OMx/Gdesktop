@@ -24,6 +24,8 @@ class UpdateChecker {
 public:
 	enum class State {
 		None,
+		Checking,
+		Available,
 		Download,
 		Ready,
 	};
@@ -32,18 +34,23 @@ public:
 	UpdateChecker();
 
 	rpl::producer<> checking() const;
+	rpl::producer<> available() const;
+	rpl::producer<> cancelled() const;
 	rpl::producer<> isLatest() const;
 	rpl::producer<Progress> progress() const;
 	rpl::producer<> failed() const;
 	rpl::producer<> ready() const;
 
 	void start(bool forceWait = false);
+	void checkNow();
+	void download();
 	void stop();
 	void test();
 
 	void setMtproto(base::weak_ptr<Main::Session> session);
 
 	State state() const;
+	[[nodiscard]] QString releaseTag() const;
 	int already() const;
 	int size() const;
 	bool percent() const;
@@ -58,7 +65,8 @@ private:
 	quint32 version,
 	quint64 canaryVersion);
 
-bool checkReadyUpdate();
+bool checkReadyUpdate(bool atStartup = false);
+void InstallReadyUpdate();
 #if defined Q_OS_MACOS || defined Q_OS_WIN
 enum class ReadyUpdateInstall {
 	Failed,

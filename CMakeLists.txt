@@ -39,8 +39,24 @@ get_filename_component(third_party_loc "Telegram/ThirdParty" REALPATH)
 get_filename_component(submodules_loc "Telegram" REALPATH)
 get_filename_component(cmake_helpers_loc "cmake" REALPATH)
 
-if (NOT DESKTOP_APP_USE_PACKAGED AND WIN32)
+if (NOT DESKTOP_APP_USE_PACKAGED AND WIN32 AND NOT DEFINED Python3_EXECUTABLE)
     set(Python3_EXECUTABLE ${CMAKE_CURRENT_SOURCE_DIR}/../ThirdParty/python/Scripts/python)
+endif()
+
+set(GUMMYGRAM_UPDATE_KEYS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Telegram/Resources/gummy-update" CACHE PATH "Public GummyGram update trust files")
+set(gummy_updates_default OFF)
+if (WIN32 AND NOT DESKTOP_APP_USE_PACKAGED AND NOT DESKTOP_APP_DISABLE_AUTOUPDATE
+    AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "ARM|arm"
+    AND (DESKTOP_APP_SPECIAL_TARGET STREQUAL "" OR DESKTOP_APP_SPECIAL_TARGET STREQUAL "win64")
+    AND (NOT DEFINED TDESKTOP_UPDATE_CHANNEL OR TDESKTOP_UPDATE_CHANNEL STREQUAL "stable")
+    AND NOT desktop_app_version_int_alpha AND NOT desktop_app_version_beta_bool
+    AND EXISTS "${GUMMYGRAM_UPDATE_KEYS_DIR}")
+    set(gummy_updates_default ON)
+endif()
+option(GUMMYGRAM_GITHUB_UPDATES "Use signed GummyGram releases on portable Windows x64" ${gummy_updates_default})
+if (GUMMYGRAM_GITHUB_UPDATES)
+    # The toolkit chooses its default before configuring the compression library.
+    option(DESKTOP_APP_DISABLE_AUTOUPDATE "Disable autoupdate." OFF)
 endif()
 
 include(cmake/variables.cmake)

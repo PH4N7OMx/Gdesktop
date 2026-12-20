@@ -8,6 +8,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "updater.h"
 
 #include "base/platform/win/base_windows_safe_library.h"
+#ifdef GUMMYGRAM_GITHUB_UPDATES
+#include "core/update_windows_files.h"
+#endif
+
+#ifdef ShellExecute
+#undef ShellExecute // shellapi.h would rename the IShellDispatch2 method
+#endif // ShellExecute
 
 #include <exdisp.h>
 #include <servprov.h>
@@ -15,10 +22,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <limits>
 #include <memory>
-
-#ifdef ShellExecute
-#undef ShellExecute // shellapi.h would rename the IShellDispatch2 method
-#endif // ShellExecute
 
 bool _debug = false;
 
@@ -239,14 +242,12 @@ bool ReplaceSharedFile(const wstring &from, const wstring &to) {
 }
 
 void fullClearPath(const wstring &dir) {
-	WCHAR path[4096];
-	memcpy(path, dir.c_str(), (dir.size() + 1) * sizeof(WCHAR));
-	path[dir.size() + 1] = 0;
+	const auto path = dir + L'\0';
 	writeLog(L"Fully clearing path '" + dir + L"'..");
 	SHFILEOPSTRUCT file_op = {
 		NULL,
 		FO_DELETE,
-		path,
+		path.c_str(),
 		L"",
 		FOF_NOCONFIRMATION |
 		FOF_NOERRORUI |
@@ -259,6 +260,113 @@ void fullClearPath(const wstring &dir) {
 	if (res) writeLog(L"Error: failed to clear path! :(");
 }
 
+#ifdef GUMMYGRAM_GITHUB_UPDATES
+namespace {
+
+[[nodiscard]] bool PlainPath(const wstring &path, bool directory) {
+	const auto flags = GetFileAttributesW(path.c_str());
+	return flags != INVALID_FILE_ATTRIBUTES
+		&& !(flags & FILE_ATTRIBUTE_REPARSE_POINT)
+		&& !!(flags & FILE_ATTRIBUTE_DIRECTORY) == directory;
+}
+
+struct Replacement {
+	wstring destination;
+	wstring fresh;
+	wstring backup;
+	bool existed = false;
+};
+
+[[nodiscard]] bool InstallPortable(const wstring &work, bool &keepBackups) {
+	const auto staging = wstring(L"gupdates\\temp\\");
+	if (!PlainPath(L"gupdates", true)
+		|| !PlainPath(L"gupdates\\temp", true)
+		|| !PlainPath(staging + L"ready", false)) {
+		return false;
+	}
+	for (const auto dir : { L"jelly-runtime", L"modules", L"modules\\x64", L"modules\\x64\\d3d" }) {
+		const auto target = updateTo + dir;
+		if (!PlainPath(staging + dir, true)
+			|| (!CreateDirectoryW(target.c_str(), nullptr) && !PlainPath(target, true))) {
+			return false;
+		}
+	}
+	auto files = std::array<Replacement, Core::Updates::kPortableFiles.size()>();
+	auto prepared = size_t(0);
+	for (const auto name : Core::Updates::kPortableFiles) {
+		auto relative = wstring(name);
+		for (auto &ch : relative) {
+			if (ch == L'/') {
+				ch = L'\\';
+			}
+		}
+		const auto path = work + L"\\" + std::to_wstring(prepared);
+		auto &file = files[prepared++];
+		file.destination = updateTo + relative;
+		file.fresh = path + L".new";
+		file.backup = path + L".old";
+		const auto target = GetFileAttributesW(file.destination.c_str());
+		file.existed = target != INVALID_FILE_ATTRIBUTES;
+		if ((!file.existed && GetLastError() != ERROR_FILE_NOT_FOUND)
+			|| (file.existed && (target & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
+			|| !PlainPath(staging + relative, false)
+			|| !CopyFileW((staging + relative).c_str(), file.fresh.c_str(), TRUE)
+			|| (file.existed && !CopyFileW(file.destination.c_str(), file.backup.c_str(), TRUE))) {
+			return false;
+		}
+	}
+	constexpr auto flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
+	auto installed = size_t(0);
+	for (const auto &file : files) {
+		auto retries = 0;
+		while (!MoveFileExW(file.fresh.c_str(), file.destination.c_str(), flags)) {
+			const auto error = GetLastError();
+			if (++retries < 30 && (error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED)) {
+				Sleep(100);
+				continue;
+			}
+			writeLog(FormatUpdateError(L"Could not replace " + file.destination, error));
+			while (installed) {
+				const auto &previous = files[--installed];
+				const auto restored = previous.existed
+					? MoveFileExW(previous.backup.c_str(), previous.destination.c_str(), flags)
+					: DeleteFileW(previous.destination.c_str());
+				if (!restored) {
+					keepBackups = true;
+					writeLog(L"Recovery copies retained in " + work);
+				}
+			}
+			return false;
+		}
+		++installed;
+	}
+	return true;
+}
+
+bool update() {
+	const auto work = updateTo + L"gummy-update-" + std::to_wstring(GetCurrentProcessId())
+		+ L"-" + std::to_wstring(GetTickCount64());
+	if (!equal(exeName, L"GummyGram.exe") || !CreateDirectoryW(work.c_str(), nullptr)) {
+		return false;
+	}
+	auto keepBackups = false;
+	const auto result = InstallPortable(work, keepBackups);
+	if (!keepBackups) {
+		fullClearPath(work);
+	}
+	if (PlainPath(L"gupdates", true)) {
+		if (PlainPath(L"gupdates\\temp", true)) {
+			fullClearPath(L"gupdates\\temp");
+		}
+		DeleteFileW(L"gupdates\\auto.json");
+		DeleteFileW(L"gupdates\\manual.json");
+		RemoveDirectoryW(L"gupdates");
+	}
+	return result;
+}
+
+} // namespace
+#else // GUMMYGRAM_GITHUB_UPDATES
 void delFolder() {
 	wstring delPathOld = L"tupdates\\ready", delPath = L"tupdates\\temp", delFolder = L"tupdates";
 	fullClearPath(delPathOld);
@@ -489,6 +597,8 @@ void updateRegistry() {
 		}
 	}
 }
+
+#endif // GUMMYGRAM_GITHUB_UPDATES
 
 namespace {
 
@@ -727,14 +837,25 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 			} else if (equal(args[i], L"-exename") && ++i < argsCount) {
 				writeLog(std::wstring(L"Argument: ") + args[i]);
 				exeName = args[i];
+#ifdef GUMMYGRAM_GITHUB_UPDATES
+				if (!equal(exeName, L"GummyGram.exe")) {
+					return 1;
+				}
+#else
 				for (int j = 0, l = exeName.size(); j < l; ++j) {
 					if (exeName[j] == L'/' || exeName[j] == L'\\') {
 						exeName = L"GummyGram.exe";
 						break;
 					}
 				}
+#endif // GUMMYGRAM_GITHUB_UPDATES
 			}
 		}
+#ifdef GUMMYGRAM_GITHUB_UPDATES
+		if (writeprotected) {
+			return 1;
+		}
+#endif // GUMMYGRAM_GITHUB_UPDATES
 		if (exeName.empty()) {
 			exeName = L"GummyGram.exe";
 		}
@@ -763,14 +884,17 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 						processCreated);
 					if (error != ERROR_SUCCESS) {
 						writeLog(FormatUpdateError(
-							L"Could not finish closing Telegram; continuing with copy retries.",
+							L"Could not finish closing GummyGram; continuing with copy retries.",
 							error));
 					}
 				}
 				if (needupdate && update()) {
 					updated = true;
+#ifndef GUMMYGRAM_GITHUB_UPDATES
 					updateRegistry();
+#endif // GUMMYGRAM_GITHUB_UPDATES
 				}
+#ifndef GUMMYGRAM_GITHUB_UPDATES
 				if (writeprotected) { // if we can't clear all tupdates\ready (Updater.exe is there) - clear only version
 					if (DeleteFile(L"tupdates\\temp\\tdata\\version") || DeleteFile(L"tupdates\\ready\\tdata\\version")) {
 						writeLog(L"Version file deleted!");
@@ -778,6 +902,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 						writeLog(L"Error: could not delete version file");
 					}
 				}
+#endif // GUMMYGRAM_GITHUB_UPDATES
 			} else {
 				writeLog(L"Error: bad exe name!");
 			}
@@ -800,6 +925,12 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 	}
 	writeLog(L"Result arguments: " + targs);
 
+#ifdef GUMMYGRAM_GITHUB_UPDATES
+	if (needupdate && !updated && !justupdate) {
+		MessageBoxW(nullptr, L"GummyGram could not install the update. Close other copies and try again.",
+			L"GummyGram", MB_ICONERROR);
+	}
+#endif // GUMMYGRAM_GITHUB_UPDATES
 	bool executed = justupdate;
 	if (justupdate) {
 		writeLog(L"Just updating, the parent relaunches..");
@@ -836,7 +967,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 	return (needupdate && !updated) ? 1 : 0;
 }
 
-static const WCHAR *_programName = L"Telegram Desktop"; // folder in APPDATA, if current path is unavailable for writing
+static const WCHAR *_programName = L"GummyGram Desktop"; // folder in APPDATA, if current path is unavailable for writing
 static const WCHAR *_exeName = L"Updater.exe";
 
 LPTOP_LEVEL_EXCEPTION_FILTER _oldWndExceptionFilter = 0;

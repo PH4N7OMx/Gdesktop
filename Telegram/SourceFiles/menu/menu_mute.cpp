@@ -618,13 +618,11 @@ void FillMentionsMenu(
 		auto item = base::make_unique_q<IconWithText>(
 			menu->menu(),
 			st,
-			Ui::Menu::CreateAction(
-				menu->menu().get(),
-				tr::jel_MentionsMenuDurationAny(
-					tr::now,
-					lt_duration,
-					Ui::FormatMuteFor(muteFor)),
-				callback),
+			tr::jel_MentionsMenuDurationAny(
+				tr::now,
+				lt_duration,
+				Ui::FormatMuteFor(muteFor)),
+			callback,
 			&st::menuIconMuteForAny,
 			&st::menuIconMuteForAny);
 		item->setData(Ui::FormatMuteForTiny(muteFor), iconTextPosition);

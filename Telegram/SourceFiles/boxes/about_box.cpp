@@ -126,7 +126,7 @@ namespace {
 [[nodiscard]] QString CurrentVersionText(
 		bool withCommit,
 		bool withArchitecture) {
-	auto result = QString::fromLatin1(AppVersionStr);
+	auto result = QString::fromLatin1(Core::ClientVersionStr);
 	if (Core::BuildIsCanary) {
 		result += Core::CanaryVersionSuffix();
 	} else if (cAlphaVersion()) {

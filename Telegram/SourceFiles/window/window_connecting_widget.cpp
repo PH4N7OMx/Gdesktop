@@ -247,6 +247,8 @@ ConnectionState::ConnectionState(
 		Core::UpdateChecker checker;
 		rpl::merge(
 			rpl::single(rpl::empty),
+			checker.failed(),
+			checker.cancelled(),
 			checker.ready()
 		) | rpl::on_next([=] {
 			refreshState();

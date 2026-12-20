@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/external_control.h"
 #include "core/launcher.h"
 #include "core/local_url_handlers.h"
+#include "core/update_channel.h"
 #include "core/update_checker.h"
 #include "core/deadlock_detector.h"
 #include "jel/jel_settings.h"
@@ -460,6 +461,7 @@ void Sandbox::socketError(QLocalSocket::LocalSocketError e) {
 #endif // !Q_OS_WINRT
 
 	if (!Core::UpdaterDisabled()
+		&& !Core::UseGithubUpdates
 		&& !cNoStartUpdate()
 		&& Core::checkReadyUpdate()) {
 		cSetRestartingUpdate(true);

@@ -44,6 +44,26 @@ inline constexpr auto BuildIsCanary
 static_assert(!BuildIsCanary || CanaryBuildCounter > 0);
 static_assert(BuildIsCanary || CanaryBuildCounter == 0);
 
+#ifdef GUMMYGRAM_VERSION
+inline constexpr auto ClientVersionStr = GUMMYGRAM_VERSION;
+#else
+inline constexpr auto ClientVersionStr = AppVersionStr;
+#endif
+
+#ifdef GUMMYGRAM_GITHUB_UPDATES
+static_assert(BuildUpdateChannel == Updates::Channel::Stable);
+static_assert(!AppBetaVersion && !AppAlphaVersion);
+inline constexpr auto UseGithubUpdates = true;
+inline constexpr auto UpdateBuild = GUMMYGRAM_BUILD;
+#else
+inline constexpr auto UseGithubUpdates = false;
+inline constexpr auto UpdateBuild = AppVersion;
+#endif
+
+[[nodiscard]] inline QString UpdateDirectoryName() {
+	return UseGithubUpdates ? QStringLiteral("gupdates") : QStringLiteral("tupdates");
+}
+
 // The string-valued defines are passed as bare tokens and stringified,
 // so they are only ever defined when non-empty: stringifying an empty
 // macro is a hard error on MSVC (C4003 under /WX).
@@ -67,7 +87,7 @@ inline constexpr auto CanaryMetadataMessageId
 
 [[nodiscard]] inline constexpr quint64 RunningUpdateVersion() {
 	return Updates::MakeUpdateVersion(
-		quint32(AppVersion),
+		quint32(UpdateBuild),
 		CanaryBuildCounter);
 }
 

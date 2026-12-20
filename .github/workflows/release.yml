@@ -21,6 +21,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  GUMMY_UPDATES: ${{ vars.GUMMYGRAM_GITHUB_UPDATES == 'false' && 'OFF' || 'ON' }}
+
 jobs:
   jellyplugins-linux:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux' }}
@@ -168,6 +171,7 @@ jobs:
           env -u CCACHE_DISABLE \
           /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
           -D GUMMYGRAM_PORTABLE_HELPERS=ON \
+          -D GUMMYGRAM_RELEASE="$GUMMY_UPDATES" \
           -D TDESKTOP_API_ID=2040 \
           -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627
 
@@ -229,7 +233,7 @@ jobs:
       TLOTTIE: "92df98dc209bc39b1e567ec74a8c86a0af5239de"
       WALLET_ENGINE: "e59e0d89d7ee90c388bf36e3334c5b276f396697"
       RUST_TOOLCHAIN: "1.96.1"
-      DESKTOP_PATCHES: "9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b"
+      DESKTOP_PATCHES: "9750a8774dc61e734a665b9679d80efc82ee1294"
       RNNOISE: "70f1d256acd4b34a572f999a05c87bf00b67730d"
       WEBRTC: "b0f60203a4348eb4062346a18276170a499f9234"
       MANUAL_CACHING: "2"
@@ -522,6 +526,7 @@ jobs:
             -DCMAKE_OBJC_FLAGS="-Xclang -fno-pch-timestamp" \
             -DCMAKE_OBJCXX_FLAGS="-Xclang -fno-pch-timestamp" \
             -DDESKTOP_APP_USE_PACKAGED=ON \
+            -DGUMMYGRAM_RELEASE="$GUMMY_UPDATES" \
             -DPKG_CONFIG_USE_CMAKE_PREFIX_PATH=ON \
             -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH" \
             -DTDESKTOP_API_ID=2040 \
@@ -571,6 +576,8 @@ jobs:
     needs: jellyplugins-windows
     name: Build Windows x64
     runs-on: windows-2022
+    outputs:
+      updates: ${{ steps.configuration.outputs.updates }}
     permissions:
       contents: read
     timeout-minutes: 360
@@ -600,6 +607,14 @@ jobs:
           git config --global user.email "actions@github.com"
           git config --global user.name "GitHub Actions"
 
+      - name: Verify the public update keys
+        if: env.GUMMY_UPDATES == 'ON'
+        run: |
+          python -m pip install --only-binary=:all: cryptography
+          if ($LASTEXITCODE) { throw 'Could not install the trust verifier.' }
+          python -B Telegram/build/gummy_update_keys.py verify
+          if ($LASTEXITCODE) { throw 'Missing or invalid GummyGram update trust files.' }
+
       - name: Validate build inputs and patch codegen
         run: |
           python Telegram/build/validate_build_inputs.py
@@ -613,6 +628,9 @@ jobs:
       - name: Read build configuration
         id: configuration
         run: |
+          "updates=$env:GUMMY_UPDATES" >> $env:GITHUB_OUTPUT
+          $python = python -c "import sys; print(sys.executable)"
+          "BUILD_PYTHON=$($python.Replace('\', '/'))" >> $env:GITHUB_ENV
           $instructions = Get-Content docs/building-win.md -Raw
           $sdk = [regex]::Match($instructions, '\*\*([\d.]+)\*\* SDK version').Groups[1].Value
           if (-not $sdk) { throw 'Windows SDK version is missing from docs/building-win.md.' }
@@ -777,6 +795,8 @@ jobs:
         shell: cmd
         run: |
           cd Telegram
+          set "DISABLE_UPDATES=ON"
+          if "%GUMMY_UPDATES%"=="ON" set "DISABLE_UPDATES=OFF"
           rem Ninja schedules individual compiler processes under one parallel limit.
           rem The active x64 Native Tools environment selects the architecture.
           call configure.bat -G "Ninja Multi-Config" ^
@@ -786,11 +806,26 @@ jobs:
             -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT:STRING= ^
             -D CMAKE_C_COMPILER_LAUNCHER="%CCACHE_EXECUTABLE%" ^
             -D CMAKE_CXX_COMPILER_LAUNCHER="%CCACHE_EXECUTABLE%" ^
+            -D Python3_EXECUTABLE="%BUILD_PYTHON%" ^
+            -D GUMMYGRAM_GITHUB_UPDATES=%GUMMY_UPDATES% ^
+            -D TDESKTOP_BUILD_UPDATE_TESTS=%GUMMY_UPDATES% ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=%DISABLE_UPDATES% ^
             -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b %errorlevel%
           rem Collect independent compiler errors in one run; the exit status still fails.
           cmake --build ..\out --config Release --target Telegram --parallel %CMAKE_BUILD_PARALLEL_LEVEL% -- -k 0
           if errorlevel 1 exit /b %errorlevel%
+
+      - name: Test signed Windows updates
+        if: env.GUMMY_UPDATES == 'ON'
+        run: |
+          $tests = 'test_update_verify', 'test_update_unpack', 'test_updater_win', 'test_update_github'
+          cmake --build out --config Release --parallel $env:CMAKE_BUILD_PARALLEL_LEVEL --target $tests
+          if ($LASTEXITCODE) { throw 'Failed to build update tests.' }
+          foreach ($test in $tests) {
+            & ".\out\Release\$test.exe"
+            if ($LASTEXITCODE) { throw "$test failed." }
+          }
 
       - name: Windows compiler cache statistics
         if: ${{ !cancelled() && (steps.build-app.outcome == 'success' || steps.build-app.outcome == 'failure') }}
@@ -829,7 +864,40 @@ jobs:
           $updater = Join-Path $output 'Updater.exe'
           if (Test-Path -LiteralPath $updater) {
             Copy-Item -LiteralPath $updater -Destination $package
+          } elseif ($env:GUMMY_UPDATES -eq 'ON') {
+            throw 'Updater.exe is required for signed updates.'
           }
+
+      - name: Prepare an unsigned update from the staged portable build
+        if: env.GUMMY_UPDATES == 'ON'
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'GummyGram-Windows\GummyGram'
+          $tools = Join-Path $env:RUNNER_TEMP 'GummyGram-update-tools'
+          & .\out\Release\test_update_github.exe --distribution $package
+          if ($LASTEXITCODE) { throw 'Windows version resources or distribution do not match.' }
+          python Telegram/build/gummy_updates.py prepare --directory $package --packer out/Release/Packer.exe --output $tools
+          if ($LASTEXITCODE) { throw 'Update packaging failed.' }
+          Copy-Item out/Release/Packer.exe, out/Release/test_update_github.exe -Destination $tools
+
+      - name: Upload signing input only
+        if: env.GUMMY_UPDATES == 'ON'
+        uses: actions/upload-artifact@v4
+        with:
+          name: GummyGram-signing-input
+          path: ${{ runner.temp }}/GummyGram-update-tools/signing-input.bin
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload unsigned package and verification tools
+        if: env.GUMMY_UPDATES == 'ON'
+        uses: actions/upload-artifact@v4
+        with:
+          name: GummyGram-update-tools
+          path: |
+            ${{ runner.temp }}/GummyGram-update-tools/*.unsigned
+            ${{ runner.temp }}/GummyGram-update-tools/*.exe
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -845,3 +913,5 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/publish-release.yml
+    with:
+      signed_updates: ${{ needs.build-windows.outputs.updates == 'ON' }}

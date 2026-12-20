@@ -51,7 +51,10 @@ namespace {
 	error = u"Automatic updates are disabled in this build."_q;
 	return false;
 #else // TDESKTOP_DISABLE_AUTOUPDATE
-	if (Core::BuildUpdateChannel == Core::Updates::Channel::CanaryPrivate) {
+	if (Core::UseGithubUpdates) {
+		error = u"Portable GummyGram updates require a writable directory."_q;
+		return false;
+	} else if (Core::BuildUpdateChannel == Core::Updates::Channel::CanaryPrivate) {
 		error = u"Private-canary builds do not support this mode."_q;
 		return false;
 	}
@@ -235,20 +238,23 @@ bool TrustedPrincipals::creatorOwner(PSID sid) const {
 		== 0;
 }
 
-[[nodiscard]] bool ProcessElevated() {
+[[nodiscard]] std::optional<bool> ProcessElevated() {
 	auto raw = HANDLE(nullptr);
 	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) {
-		return false;
+		return std::nullopt;
 	}
 	const auto token = Handle(raw);
 	auto elevation = TOKEN_ELEVATION();
 	auto size = DWORD(0);
-	return GetTokenInformation(
-		token.get(),
-		TokenElevation,
-		&elevation,
-		sizeof(elevation),
-		&size) && elevation.TokenIsElevated;
+	if (!GetTokenInformation(
+			token.get(),
+			TokenElevation,
+			&elevation,
+			sizeof(elevation),
+			&size)) {
+		return std::nullopt;
+	}
+	return elevation.TokenIsElevated != 0;
 }
 
 [[nodiscard]] bool TrustedDirectory(const QString &path) {
@@ -618,7 +624,13 @@ UpdateInstallMode GetUpdateInstallMode(
 	const auto info = QFileInfo(executablePath);
 	if (executablePath.isEmpty()
 		|| !info.isAbsolute()
-		|| !SafeExecutableName(info.fileName())) {
+		|| !SafeExecutableName(info.fileName())
+		|| (Core::UseGithubUpdates
+			&& (ProcessElevated() != false
+				|| info.isSymLink()
+				|| !TrustedDirectory(info.absolutePath())
+				|| !SamePath(RunningExecutablePath(), executablePath)
+				|| info.fileName().compare(u"GummyGram.exe"_q, Qt::CaseInsensitive)))) {
 		error = u"The update destination path is invalid."_q;
 		return UpdateInstallMode::Refused;
 	}
@@ -654,7 +666,7 @@ UpdateInstallMode GetUpdateInstallMode(
 }
 
 QString ReadyUpdatePackagePath(const QString &workingDirectory) {
-	return QDir(workingDirectory).absoluteFilePath(u"tupdates/ready-package"_q);
+	return QDir(workingDirectory).absoluteFilePath(Core::UpdateDirectoryName() + u"/ready-package"_q);
 }
 
 bool ReadyUpdatePackagePresent(const QString &workingDirectory) {
@@ -757,7 +769,7 @@ std::optional<int> InstallUpdateIfRequested(const QStringList &arguments) {
 		return 1;
 	}
 #ifndef TDESKTOP_DISABLE_AUTOUPDATE
-	if (!ProcessElevated()) {
+	if (ProcessElevated() != true) {
 		return 1;
 	}
 	return InstallUpdate(arguments[2], arguments.size() == 4);

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/win/launcher_win.h"
 
 #include "core/crash_reports.h"
+#include "core/update_channel.h"
 #include "core/update_checker.h"
 #include "base/platform/base_platform_file_utilities.h"
 #include "platform/win/update_install_win.h"
@@ -348,7 +349,12 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 		pushArgument(u"-exename"_q);
 		pushArgument('"' + cExeName() + '"');
 	}
-	return launch(binaryPath, argumentsList);
+	if (launch(binaryPath, argumentsList)) {
+		return true;
+	}
+	return Core::UseGithubUpdates
+		&& action == UpdaterLaunch::PerformUpdate
+		&& relaunchAfterUpdate(false);
 }
 
 bool Launcher::installProtectedUpdate() {
@@ -405,7 +411,7 @@ bool Launcher::installProtectedUpdate() {
 }
 
 bool Launcher::relaunchAfterUpdate(bool installed) {
-	base::Platform::DeleteDirectory(cWorkingDir() + u"tupdates"_q);
+	base::Platform::DeleteDirectory(cWorkingDir() + Core::UpdateDirectoryName());
 	_updateFailed = !installed;
 	return launchUpdater(UpdaterLaunch::JustRelaunch);
 }
@@ -436,7 +442,7 @@ bool Launcher::launch(
 		arguments.toStdWString().c_str(),
 		nativeWorkingDir.empty() ? nullptr : nativeWorkingDir.c_str(),
 		SW_SHOWNORMAL);
-	if (int64(result) < 32) {
+	if (int64(result) <= 32) {
 		DEBUG_LOG(("Application Error: failed to execute %1, working directory: '%2', result: %3"
 			).arg(binaryPath
 			).arg(cWorkingDir()

@@ -72,6 +72,12 @@ void JelLanguage::loadCachedLanguage() {
 	language.resetValue("jel_CreationDateUserConfirmed");
 	language.resetValue("jel_CreationDateSelfConfirmed");
 	const auto pluginStrings = std::map<QString, QString>{
+		{ u"jel_UpdateGummyGram"_q, u"Обновить GummyGram"_q },
+		{ u"jel_UpdateAvailable"_q, u"Доступна версия {version}"_q },
+		{ u"jel_DownloadUpdate"_q, u"Скачать обновление"_q },
+		{ u"jel_ReleaseNotes"_q, u"Что нового"_q },
+		{ u"jel_UpdateProxy"_q, u"Обновления недоступны через MTProto-прокси"_q },
+		{ u"jel_UpdateBusy"_q, u"Обновление готово. Заверши звонок, запись, передачу файлов или экспорт и попробуй снова."_q },
 		{ u"jel_SwitchStyle"_q, u"Стиль переключателей"_q },
 		{ u"jel_SwitchStyleClassic"_q, u"Классический"_q },
 		{ u"jel_SwitchStyleRounded"_q, u"Скруглённый"_q },

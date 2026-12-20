@@ -5,3 +5,5 @@ AppVersionStr      7.5.3
 BetaChannel        0
 AlphaVersion       0
 AppVersionOriginal 7.5.3
+GummyRevision      1
+GummyBuild         10001

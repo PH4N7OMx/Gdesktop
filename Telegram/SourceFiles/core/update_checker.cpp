@@ -13,12 +13,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "base/bytes.h"
 #include "base/unixtime.h"
+#include "base/weak_ptr.h"
 #include "storage/localstorage.h"
 #include "core/application.h"
 #include "core/changelogs.h"
 #include "core/click_handler_types.h"
 #include "core/core_settings.h"
 #include "core/update_channel.h"
+#include "core/update_github.h"
 #include "core/update_keys.h"
 #include "core/update_unpack.h"
 #include "core/update_verify.h"
@@ -41,6 +43,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QFileSystemWatcher>
+#include <QtCore/QSaveFile>
+#include <QtCore/QTemporaryDir>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
 
 #include <ksandbox.h>
 
@@ -69,6 +76,8 @@ namespace Core {
 namespace {
 
 constexpr auto kUpdaterTimeout = 10 * crl::time(1000);
+constexpr auto kGithubTimeout = 30 * crl::time(1000);
+constexpr auto kGithubCheckInterval = 60 * 60;
 constexpr auto kMaxResponseSize = 1024 * 1024;
 
 // Alpha and canary builds are published far more often than the eight hours
@@ -334,7 +343,15 @@ std::shared_ptr<Updater> GetUpdaterInstance() {
 }
 
 QString UpdatesFolder() {
-	return cWorkingDir() + u"tupdates"_q;
+	return cWorkingDir() + UpdateDirectoryName();
+}
+
+[[nodiscard]] bool SafeUpdateFolder() {
+	if (!UseGithubUpdates) {
+		return true;
+	}
+	const auto info = QFileInfo(UpdatesFolder());
+	return !info.isSymLink() && !info.isJunction() && (!info.exists() || info.isDir());
 }
 
 void ClearAll() {
@@ -347,7 +364,9 @@ void ClearAll() {
 		return;
 	}
 #endif // !Q_OS_WIN && !Q_OS_MACOS
-	base::Platform::DeleteDirectory(UpdatesFolder());
+	if (SafeUpdateFolder()) {
+		base::Platform::DeleteDirectory(UpdatesFolder());
+	}
 }
 
 QString FindUpdateFile() {
@@ -414,22 +433,30 @@ QString ExtractFilename(const QString &url) {
 
 #ifndef TDESKTOP_DISABLE_AUTOUPDATE
 
+[[nodiscard]] std::optional<Updates::GithubRelease> ReadGithubReceipt() {
+	const auto folder = UpdatesFolder();
+	auto file = QFile(folder + u"/auto.json"_q);
+	if (!file.exists()) {
+		file.setFileName(folder + u"/manual.json"_q);
+	}
+	const auto info = QFileInfo(file);
+	return SafeUpdateFolder() && info.isFile() && !info.isSymLink()
+			&& file.open(QIODevice::ReadOnly)
+		? Updates::ParseGithubRelease(file.read(Updates::kGithubIndexLimit + 1))
+		: std::nullopt;
+}
+
 enum class ManifestAdoption {
 	Queued,
 	Immediate,
 };
 
 [[nodiscard]] bool WriteUpdateReadyFile(const QString &readyFilePath) {
-	QFile readyFile(readyFilePath);
-	if (readyFile.open(QIODevice::WriteOnly)) {
-		if (readyFile.write("1", 1)) {
-			readyFile.close();
-		} else {
-			LOG(("Update Error: cant write ready file '%1'").arg(readyFilePath));
-			return false;
-		}
-	} else {
-		LOG(("Update Error: cant create ready file '%1'").arg(readyFilePath));
+	auto readyFile = QSaveFile(readyFilePath);
+	if (!readyFile.open(QIODevice::WriteOnly)
+		|| readyFile.write("1", 1) != 1
+		|| !readyFile.commit()) {
+		LOG(("Update Error: cannot write ready file '%1'").arg(readyFilePath));
 		return false;
 	}
 	return true;
@@ -437,7 +464,8 @@ enum class ManifestAdoption {
 
 [[nodiscard]] std::optional<Updates::VerifiedUpdate> VerifyUpdateV2(
 		const QByteArray &content,
-		ManifestAdoption adoption) {
+		ManifestAdoption adoption,
+		std::optional<Updates::GithubRelease> release = std::nullopt) {
 	// The expected target follows the feed key, not the build: an x64
 	// build under Rosetta asks for armac and must accept that package.
 	const auto target = Updates::TargetFromPlatformKey(
@@ -451,19 +479,31 @@ enum class ManifestAdoption {
 	// The full verification happens before any decompression, so no
 	// unauthenticated bytes ever reach the LZMA or QDataStream parsers.
 	auto error = QString();
+	const auto now = base::unixtime::now();
 	auto verified = Updates::VerifyUpdate(
 		content,
 		BuildUpdateChannel,
-		AppBetaVersion || cInstallBetaVersion(),
+		!UseGithubUpdates && (AppBetaVersion || cInstallBetaVersion()),
 		*target,
 		RunningUpdateVersion(),
 		HeldManifest(),
 		Updates::RootPublicKeyPem(),
-		base::unixtime::now(),
+		now,
 		&error);
 	if (!verified) {
 		LOG(("Update Error: v2 update rejected: %1").arg(error));
 		return std::nullopt;
+	}
+	if (UseGithubUpdates) {
+		if (!release) {
+			release = ReadGithubReceipt();
+		}
+		if (!release
+			|| !release->newerThan(UpdateBuild, QString::fromLatin1(ClientVersionStr))
+			|| !Updates::MatchesGithubRelease(*release, *verified, now)) {
+			LOG(("Update Error: Package does not match the GummyGram release."));
+			return std::nullopt;
+		}
 	}
 	if (verified->adoptManifest) {
 		if (adoption == ManifestAdoption::Immediate) {
@@ -481,11 +521,25 @@ enum class ManifestAdoption {
 [[nodiscard]] bool VerifyKeptUpdate(
 		const QByteArray &content,
 		Platform::UpdateInstallMode mode,
-		ManifestAdoption adoption) {
-	if (!VerifyUpdateV2(content, adoption)) {
+		ManifestAdoption adoption,
+		std::optional<Updates::GithubRelease> release = std::nullopt) {
+	const auto verified = VerifyUpdateV2(content, adoption, release);
+	if (!verified) {
 		return false;
 	}
 #ifdef Q_OS_WIN
+	if (UseGithubUpdates && adoption == ManifestAdoption::Queued) {
+		auto preview = QTemporaryDir(UpdatesFolder() + u"/verify-XXXXXX"_q);
+		const auto data = Updates::DecompressUpdatePayload(*verified);
+		if (!release
+			|| !preview.isValid()
+			|| !data
+			|| !Updates::ExtractUpdateFiles(*data, verified->envelope.version, preview.path())
+			|| !Updates::ValidGithubDistribution(preview.path(), *release)) {
+			LOG(("Update Error: Invalid or incomplete portable Windows update."));
+			return false;
+		}
+	}
 	if (mode == Platform::UpdateInstallMode::Protected) {
 		auto error = QString();
 		if (!Platform::ValidateProtectedUpdate(
@@ -505,18 +559,22 @@ enum class ManifestAdoption {
 		const QString &filepath,
 		const QByteArray &content,
 		ManifestAdoption adoption) {
-	const auto verified = VerifyUpdateV2(content, adoption);
+	const auto release = UseGithubUpdates ? ReadGithubReceipt() : std::nullopt;
+	if (UseGithubUpdates && !release) {
+		return false;
+	}
+	const auto verified = VerifyUpdateV2(content, adoption, release);
 	if (!verified) {
 		return false;
 	}
 
-	const auto tempDirPath = cWorkingDir() + u"tupdates/temp"_q;
-	const auto readyFilePath = cWorkingDir() + u"tupdates/temp/ready"_q;
+	const auto tempDirPath = UpdatesFolder() + u"/temp"_q;
+	const auto readyFilePath = tempDirPath + u"/ready"_q;
 	base::Platform::DeleteDirectory(tempDirPath);
 
 	QDir tempDir(tempDirPath);
 	if (tempDir.exists() || QFile(readyFilePath).exists()) {
-		LOG(("Update Error: cant clear tupdates/temp dir!"));
+		LOG(("Update Error: cannot clear staging directory %1.").arg(tempDirPath));
 		return false;
 	}
 
@@ -542,6 +600,10 @@ enum class ManifestAdoption {
 		LOG(("Update Error: %1").arg(error));
 		return false;
 	}
+	if (release && !Updates::ValidGithubDistribution(tempDirPath, *release)) {
+		LOG(("Update Error: Incomplete or unexpected portable distribution."));
+		return false;
+	}
 	if (!WriteUpdateVersionFile(
 			tempDirPath,
 			Updates::UpdateVersionBase(verified->envelope.version),
@@ -559,7 +621,9 @@ enum class ManifestAdoption {
 
 #endif // !TDESKTOP_DISABLE_AUTOUPDATE
 
-bool UnpackUpdate(const QString &filepath) {
+bool UnpackUpdate(
+		const QString &filepath,
+		[[maybe_unused]] const std::optional<Updates::GithubRelease> &release) {
 #ifndef TDESKTOP_DISABLE_AUTOUPDATE
 	if (filepath.isEmpty()) {
 		return true;
@@ -581,8 +645,10 @@ bool UnpackUpdate(const QString &filepath) {
 	} else if (!Updates::IsV2UpdateFile(*content)) {
 		LOG(("Update Error: unsupported update format (missing v2 magic)."));
 		return false;
-	} else if (!VerifyKeptUpdate(*content, mode, ManifestAdoption::Queued)) {
+	} else if (!VerifyKeptUpdate(*content, mode, ManifestAdoption::Queued, release)) {
 		return false;
+	} else if (UseGithubUpdates) {
+		return release.has_value(); // Only the active request may publish a ready package.
 	}
 	const auto ready = Platform::ReadyUpdatePackagePath(cWorkingDir());
 	QFile::remove(ready);
@@ -1572,7 +1638,7 @@ bool WriteUpdateVersionFile(
 	VersionChar versionStr[32];
 	memcpy(versionStr, versionString.c_str(), versionLen);
 
-	QFile fVersion(directory + u"/tdata/version"_q);
+	QSaveFile fVersion(directory + u"/tdata/version"_q);
 	if (!fVersion.open(QIODevice::WriteOnly)) {
 		LOG(("Update Error: cant write version file '%1'").arg(directory + u"/version"_q));
 		return false;
@@ -1584,8 +1650,7 @@ bool WriteUpdateVersionFile(
 		fVersion.write((const char*)&versionLen, sizeof(VersionInt));
 		fVersion.write((const char*)&versionStr[0], versionLen);
 	}
-	fVersion.close();
-	return true;
+	return fVersion.commit();
 }
 
 
@@ -1594,16 +1659,21 @@ public:
 	Updater();
 
 	rpl::producer<> checking() const;
+	rpl::producer<> available() const;
+	rpl::producer<> cancelled() const;
 	rpl::producer<> isLatest() const;
 	rpl::producer<Progress> progress() const;
 	rpl::producer<> failed() const;
 	rpl::producer<> ready() const;
 
-	void start(bool forceWait);
-	void stop();
+	void start(bool forceWait, bool manual = false);
+	void download();
+	void install();
+	void cancel();
 	void test();
 
 	State state() const;
+	QString releaseTag() const;
 	int already() const;
 	int size() const;
 	bool percent() const;
@@ -1616,11 +1686,15 @@ private:
 	enum class Action {
 		Waiting,
 		Checking,
+		Available,
 		Loading,
 		Unpacking,
 		Ready,
 	};
 	void check();
+	void stop();
+	void checkGithub();
+	void githubChecked(std::optional<Updates::GithubRelease> release);
 	void startImplementation(
 		not_null<Implementation*> which,
 		std::unique_ptr<Checker> checker);
@@ -1646,6 +1720,8 @@ private:
 	base::Timer _timer;
 	base::Timer _retryTimer;
 	rpl::event_stream<> _checking;
+	rpl::event_stream<> _available;
+	rpl::event_stream<> _cancelled;
 	rpl::event_stream<> _isLatest;
 	rpl::event_stream<Progress> _progress;
 	rpl::event_stream<> _failed;
@@ -1654,6 +1730,10 @@ private:
 	Implementation _mtpImplementation;
 	Implementation _flatpakImplementation;
 	std::shared_ptr<Loader> _activeLoader;
+	std::unique_ptr<QNetworkAccessManager> _githubNetwork;
+	std::optional<Updates::GithubRelease> _githubRelease;
+	Progress _githubProgress;
+	quint64 _generation = 0;
 	bool _usingMtprotoLoader = (cAlphaVersion() != 0);
 	base::weak_ptr<Main::Session> _session;
 
@@ -1686,6 +1766,14 @@ rpl::producer<> Updater::checking() const {
 	return _checking.events();
 }
 
+rpl::producer<> Updater::available() const {
+	return _available.events();
+}
+
+rpl::producer<> Updater::cancelled() const {
+	return _cancelled.events();
+}
+
 rpl::producer<> Updater::isLatest() const {
 	return _isLatest.events();
 }
@@ -1708,7 +1796,9 @@ void Updater::check() {
 }
 
 void Updater::handleReady() {
+	const auto release = _githubRelease;
 	stop();
+	_githubRelease = release;
 	_action = Action::Ready;
 	if (!Quitting()) {
 		cSetLastUpdateCheck(base::unixtime::now());
@@ -1729,11 +1819,11 @@ void Updater::handleLatest() {
 
 void Updater::handleChecking() {
 	_action = Action::Checking;
-	_retryTimer.callOnce(kUpdaterTimeout);
+	_retryTimer.callOnce(UseGithubUpdates ? kGithubTimeout : kUpdaterTimeout);
 }
 
 void Updater::handleProgress() {
-	_retryTimer.callOnce(kUpdaterTimeout);
+	_retryTimer.callOnce(UseGithubUpdates ? kGithubTimeout : kUpdaterTimeout);
 }
 
 void Updater::scheduleNext() {
@@ -1747,30 +1837,39 @@ void Updater::scheduleNext() {
 
 void Updater::proxyChanged() {
 	if (_httpImplementation.failed
-		|| !HttpGoesAroundProxy()
+		|| (!UseGithubUpdates && !HttpGoesAroundProxy())
 		|| (_action != Action::Checking && _action != Action::Loading)) {
 		return;
 	}
+	const auto manual = !cAutoUpdate();
 	stop();
 	cSetLastUpdateCheck(0);
-	start(false);
+	start(false, manual);
 }
 
 auto Updater::state() const -> State {
 	if (_action == Action::Ready) {
 		return State::Ready;
-	} else if (_action == Action::Loading) {
+	} else if (_action == Action::Available) {
+		return State::Available;
+	} else if (_action == Action::Checking) {
+		return State::Checking;
+	} else if (_action == Action::Loading || _action == Action::Unpacking) {
 		return State::Download;
 	}
 	return State::None;
 }
 
+QString Updater::releaseTag() const {
+	return _githubRelease ? _githubRelease->tag : QString();
+}
+
 int Updater::size() const {
-	return _activeLoader ? _activeLoader->totalSize() : 0;
+	return _activeLoader ? _activeLoader->totalSize() : _githubProgress.size;
 }
 
 int Updater::already() const {
-	return _activeLoader ? _activeLoader->alreadySize() : 0;
+	return _activeLoader ? _activeLoader->alreadySize() : _githubProgress.already;
 }
 
 bool Updater::percent() const {
@@ -1778,6 +1877,12 @@ bool Updater::percent() const {
 }
 
 void Updater::stop() {
+	++_generation;
+	_timer.cancel();
+	_retryTimer.cancel();
+	_githubNetwork = nullptr;
+	_githubRelease = std::nullopt;
+	_githubProgress = {};
 	_httpImplementation = Implementation();
 	_mtpImplementation = Implementation();
 	_flatpakImplementation = Implementation{
@@ -1787,15 +1892,31 @@ void Updater::stop() {
 	_action = Action::Waiting;
 }
 
-void Updater::start(bool forceWait) {
-	if (cExeName().isEmpty()) {
+void Updater::cancel() {
+	stop();
+	if (UseGithubUpdates && SafeUpdateFolder()) {
+		const auto folder = UpdatesFolder();
+		QFile::remove(folder + u"/auto.json"_q);
+		QFile::remove(folder + u"/manual.json"_q);
+		QFile::remove(folder + u"/ready-package"_q);
+	}
+	if (UseGithubUpdates) {
+		_cancelled.fire({});
+	}
+}
+
+void Updater::start(bool forceWait, bool manual) {
+	if (UpdaterDisabled() || cExeName().isEmpty() || Test::SuppressUpdateChecks()) {
 		return;
 	}
 
+	if (_action == Action::Available && cAutoUpdate()) {
+		download();
+		return;
+	}
 	_timer.cancel();
-	if (!cAutoUpdate()
-		|| _action != Action::Waiting
-		|| Test::SuppressUpdateChecks()) {
+	if ((!cAutoUpdate() && !(manual && UseGithubUpdates))
+		|| _action != Action::Waiting) {
 		return;
 	}
 
@@ -1803,22 +1924,22 @@ void Updater::start(bool forceWait) {
 	const auto frequent = cAlphaVersion() || BuildIsCanary;
 	const auto constDelay = frequent
 		? kFrequentUpdateDelayConstPart
-		: UpdateDelayConstPart;
+		: UseGithubUpdates ? kGithubCheckInterval : UpdateDelayConstPart;
 	const auto randDelay = frequent
 		? kFrequentUpdateDelayRandPart
-		: UpdateDelayRandPart;
+		: UseGithubUpdates ? kGithubCheckInterval : UpdateDelayRandPart;
 	const auto updateInSecs = cLastUpdateCheck()
 		+ constDelay
 		+ int(rand() % randDelay)
 		- base::unixtime::now();
-	auto sendRequest = (updateInSecs <= 0)
+	auto sendRequest = manual || (updateInSecs <= 0)
 		|| (updateInSecs > constDelay + randDelay);
 	if (!sendRequest && !forceWait) {
 		if (!FindUpdateFile().isEmpty()) {
 			sendRequest = true;
 		}
 	}
-	if (cManyInstance() && !Logs::DebugEnabled()) {
+	if (cManyInstance() && (UseGithubUpdates || !Logs::DebugEnabled())) {
 		// Only main instance is updating.
 		return;
 	}
@@ -1838,7 +1959,10 @@ void Updater::start(bool forceWait) {
 				proxyChanged();
 			}, _proxyLifetime);
 		}
-		if (BuildIsCanary || HttpGoesAroundProxy()) {
+		if (UseGithubUpdates) {
+			checkGithub();
+			return;
+		} else if (BuildIsCanary || HttpGoesAroundProxy()) {
 			// Canary builds discover updates only through their own MTP
 			// channels, the v1 HTTP feed serves other channels.
 			startImplementation(&_httpImplementation, nullptr);
@@ -1855,6 +1979,110 @@ void Updater::start(bool forceWait) {
 		_checking.fire({});
 	} else {
 		_timer.callOnce((updateInSecs + 5) * crl::time(1000));
+	}
+}
+
+void Updater::checkGithub() {
+	_checking.fire({});
+	if (!IsAppLaunched()
+		|| HttpGoesAroundProxy()
+		|| !SafeUpdateFolder()
+		|| Platform::AutoUpdateKey() != u"win64"_q
+		|| !HeldManifest()) {
+		_failed.fire({});
+		return;
+	}
+#ifdef Q_OS_WIN
+	auto error = QString();
+	if (Platform::GetUpdateInstallMode(cExeDir() + cExeName(), error)
+			!= Platform::UpdateInstallMode::Writable) {
+		LOG(("Update Error: %1").arg(error));
+		_failed.fire({});
+		return;
+	}
+#endif // Q_OS_WIN
+	_githubNetwork = std::make_unique<QNetworkAccessManager>();
+	const auto generation = _generation;
+	Updates::CheckGithubRelease(*_githubNetwork, [=](auto release) {
+		crl::on_main(this, [=] {
+			if (generation == _generation) {
+				githubChecked(release);
+			}
+		});
+	});
+}
+
+void Updater::githubChecked(std::optional<Updates::GithubRelease> release) {
+	_retryTimer.cancel();
+	_githubNetwork = nullptr;
+	const auto version = QString::fromLatin1(ClientVersionStr);
+	if (!release) {
+		_failed.fire({});
+	} else if (release->build == quint32(UpdateBuild) && release->tag == 'v' + version) {
+		_isLatest.fire({});
+	} else if (!release->newerThan(UpdateBuild, version)) {
+		_failed.fire({});
+	} else {
+		_githubRelease = std::move(release);
+		_action = Action::Available;
+		if (cAutoUpdate()) {
+			download();
+		} else {
+			_available.fire({});
+		}
+	}
+}
+
+void Updater::download() {
+	if (_action != Action::Available || !_githubRelease) {
+		return;
+	} else if (UpdaterDisabled() || !IsAppLaunched() || HttpGoesAroundProxy()) {
+		_failed.fire({});
+		return;
+	}
+	_action = Action::Loading;
+	_githubProgress = { 0, _githubRelease->size };
+	_progress.fire_copy(_githubProgress);
+	_githubNetwork = std::make_unique<QNetworkAccessManager>();
+	const auto generation = _generation;
+	Updates::DownloadGithubRelease(*_githubNetwork, *_githubRelease, UpdatesFolder(), [=](
+			qint64 already,
+			qint64 total) {
+		crl::on_main(this, [=] {
+			if (generation == _generation && _action == Action::Loading) {
+				_githubProgress = { already, total };
+				_progress.fire_copy(_githubProgress);
+			}
+		});
+	}, [=](QString path) {
+		crl::on_main(this, [=] {
+			if (generation != _generation) {
+				return;
+			}
+			_githubNetwork = nullptr;
+			if (path.isEmpty()) {
+				_failed.fire({});
+			} else {
+				finalize(path);
+			}
+		});
+	});
+}
+
+void Updater::install() {
+	if (!UseGithubUpdates) {
+		checkReadyUpdate();
+		Restart();
+	} else if (_action == Action::Ready) {
+		if (!checkReadyUpdate()) {
+			_failed.fire({});
+			return;
+		}
+		cSetRestartingUpdate(true);
+		Quit();
+		if (!Quitting()) {
+			cSetRestartingUpdate(false);
+		}
 	}
 }
 
@@ -1918,6 +2146,12 @@ void Updater::setMtproto(base::weak_ptr<Main::Session> session) {
 }
 
 void Updater::handleTimeout() {
+	if (UseGithubUpdates) {
+		if (_action == Action::Checking || _action == Action::Loading) {
+			_failed.fire({});
+		}
+		return;
+	}
 	if (_action == Action::Checking) {
 		const auto reset = [&](Implementation &which) {
 			if (base::take(which.checker)) {
@@ -1995,10 +2229,41 @@ void Updater::finalize(QString filepath) {
 	_retryTimer.cancel();
 	_activeLoader = nullptr;
 	_action = Action::Unpacking;
+	const auto weak = base::make_weak(this);
+	const auto generation = _generation;
+	const auto release = _githubRelease;
 	crl::async([=] {
-		const auto ready = UnpackUpdate(filepath);
-		crl::on_main([=] {
-			GetUpdaterInstance()->unpackDone(ready);
+		const auto ready = UnpackUpdate(filepath, release);
+		crl::on_main(weak, [=] {
+			if (generation != weak->_generation) {
+				return;
+			}
+#ifdef GUMMYGRAM_GITHUB_UPDATES
+			if (!ready || !release || !SafeUpdateFolder()) {
+				weak->unpackDone(false);
+				return;
+			} else {
+				const auto folder = UpdatesFolder();
+				const auto package = Platform::ReadyUpdatePackagePath(cWorkingDir());
+				const auto automatic = folder + u"/auto.json"_q;
+				const auto manual = folder + u"/manual.json"_q;
+				QFile::remove(automatic);
+				QFile::remove(manual);
+				QFile::remove(package);
+				auto receipt = QSaveFile(cAutoUpdate() ? automatic : manual);
+				const auto data = release->index();
+				if (QFile::exists(automatic)
+					|| QFile::exists(manual)
+					|| !QFile::rename(filepath, package)
+					|| !receipt.open(QIODevice::WriteOnly)
+					|| receipt.write(data) != data.size()
+					|| !receipt.commit()) {
+					weak->unpackDone(false);
+					return;
+				}
+			}
+#endif // GUMMYGRAM_GITHUB_UPDATES
+			weak->unpackDone(ready);
 		});
 	});
 }
@@ -2018,7 +2283,7 @@ Updater::~Updater() {
 
 UpdateChecker::UpdateChecker()
 : _updater(GetUpdaterInstance()) {
-	if (IsAppLaunched() && Core::App().domain().started()) {
+	if (!UseGithubUpdates && IsAppLaunched() && Core::App().domain().started()) {
 		if (const auto session = Core::App().activeAccount().maybeSession()) {
 			_updater->setMtproto(session);
 		}
@@ -2027,6 +2292,14 @@ UpdateChecker::UpdateChecker()
 
 rpl::producer<> UpdateChecker::checking() const {
 	return _updater->checking();
+}
+
+rpl::producer<> UpdateChecker::available() const {
+	return _updater->available();
+}
+
+rpl::producer<> UpdateChecker::cancelled() const {
+	return _updater->cancelled();
 }
 
 rpl::producer<> UpdateChecker::isLatest() const {
@@ -2050,6 +2323,20 @@ void UpdateChecker::start(bool forceWait) {
 	_updater->start(forceWait);
 }
 
+void UpdateChecker::checkNow() {
+	_updater->start(false, true);
+}
+
+void UpdateChecker::download() {
+	_updater->download();
+}
+
+void InstallReadyUpdate() {
+	if (!UpdaterDisabled()) {
+		GetUpdaterInstance()->install();
+	}
+}
+
 void UpdateChecker::test() {
 	_updater->test();
 }
@@ -2059,12 +2346,16 @@ void UpdateChecker::setMtproto(base::weak_ptr<Main::Session> session) {
 }
 
 void UpdateChecker::stop() {
-	_updater->stop();
+	_updater->cancel();
 }
 
 auto UpdateChecker::state() const
 -> State {
 	return _updater->state();
+}
+
+QString UpdateChecker::releaseTag() const {
+	return _updater->releaseTag();
 }
 
 int UpdateChecker::already() const {
@@ -2098,9 +2389,10 @@ namespace {
 
 #if !defined TDESKTOP_DISABLE_AUTOUPDATE || (!defined Q_OS_WIN && !defined Q_OS_MACOS)
 [[nodiscard]] bool PromoteReadyUpdater() {
-	QString readyFilePath = cWorkingDir() + u"tupdates/temp/ready"_q, readyPath = cWorkingDir() + u"tupdates/temp"_q;
+	const auto readyPath = UpdatesFolder() + u"/temp"_q;
+	const auto readyFilePath = readyPath + u"/ready"_q;
 	if (!QFile(readyFilePath).exists() || cExeName().isEmpty()) {
-		if (QDir(cWorkingDir() + u"tupdates/ready"_q).exists() || QDir(cWorkingDir() + u"tupdates/temp"_q).exists()) {
+		if (QDir(UpdatesFolder() + u"/ready"_q).exists() || QDir(readyPath).exists()) {
 			ClearAll();
 		}
 		return false;
@@ -2141,8 +2433,8 @@ namespace {
 			LOG(("Update Error: cant install a non-canary version %1 on a private canary").arg(versionNum));
 			ClearAll();
 			return false;
-		} else if (versionNum <= AppVersion) {
-			LOG(("Update Error: cant install version %1 having version %2").arg(versionNum).arg(AppVersion));
+		} else if (versionNum <= UpdateBuild) {
+			LOG(("Update Error: cant install version %1 having version %2").arg(versionNum).arg(UpdateBuild));
 			ClearAll();
 			return false;
 		}
@@ -2151,7 +2443,7 @@ namespace {
 
 #ifdef Q_OS_WIN
 	QString curUpdater = (cExeDir() + u"Updater.exe"_q);
-	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Updater.exe"_q);
+	QFileInfo updater(readyPath + u"/Updater.exe"_q);
 #elif defined Q_OS_MACOS // Q_OS_WIN
 	QString curUpdater = (cExeDir() + cExeName() + u"/Contents/Frameworks/Updater"_q);
 	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Telegram.app/Contents/Frameworks/Updater"_q);
@@ -2159,7 +2451,10 @@ namespace {
 	QString curUpdater = (cExeDir() + u"Updater"_q);
 	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Updater"_q);
 #endif // else for Q_OS_WIN || Q_OS_MACOS
-	if (!updater.exists()) {
+	if (UseGithubUpdates && !updater.exists()) {
+		ClearAll();
+		return false;
+	} else if (!updater.exists()) {
 		QFileInfo current(curUpdater);
 		if (!current.exists()) {
 			ClearAll();
@@ -2180,7 +2475,19 @@ namespace {
 		}
 	}
 #ifdef Q_OS_WIN
-	if (CopyFile(updater.absoluteFilePath().toStdWString().c_str(), curUpdater.toStdWString().c_str(), FALSE) == FALSE) {
+	if (UseGithubUpdates) {
+		auto staged = QFile(updater.absoluteFilePath());
+		auto installed = QSaveFile(curUpdater);
+		if (!staged.open(QIODevice::ReadOnly)
+			|| !installed.open(QIODevice::WriteOnly)
+			|| staged.size() <= 0
+			|| installed.write(staged.readAll()) != staged.size()
+			|| !installed.commit()) {
+			LOG(("Update Error: could not replace the GummyGram updater."));
+			ClearAll();
+			return false;
+		}
+	} else if (CopyFile(updater.absoluteFilePath().toStdWString().c_str(), curUpdater.toStdWString().c_str(), FALSE) == FALSE) {
 		const auto errorCode = GetLastError();
 		LOG(("Update Error: could not copy '%1' to '%2', error code: %3"
 			).arg(updater.absoluteFilePath()).arg(curUpdater).arg(errorCode));
@@ -2225,8 +2532,8 @@ namespace {
 [[nodiscard]] bool CheckKeptUpdatePackage() {
 	const auto working = cWorkingDir();
 	if (!Platform::ReadyUpdatePackagePresent(working)) {
-		const auto temp = QFileInfo(working + u"tupdates/temp"_q);
-		const auto legacy = QFileInfo(working + u"tupdates/ready"_q);
+		const auto temp = QFileInfo(UpdatesFolder() + u"/temp"_q);
+		const auto legacy = QFileInfo(UpdatesFolder() + u"/ready"_q);
 		if (temp.exists()
 			|| temp.isSymLink()
 			|| legacy.exists()
@@ -2258,7 +2565,12 @@ namespace {
 
 } // namespace
 
-bool checkReadyUpdate() {
+bool checkReadyUpdate(bool atStartup) {
+	if (!SafeUpdateFolder()
+		|| (UseGithubUpdates && atStartup
+			&& !QFile::exists(UpdatesFolder() + u"/auto.json"_q))) {
+		return false;
+	}
 #if defined Q_OS_MACOS || defined Q_OS_WIN
 #ifndef TDESKTOP_DISABLE_AUTOUPDATE
 	return CheckKeptUpdatePackage();
@@ -2381,12 +2693,14 @@ void UpdateApplication() {
 			} else if (KSandbox::isSnap()) {
 				return "https://snapcraft.io/telegram-desktop";
 			}
-			return "https://t.me/GummyDesktop";
+			return "https://github.com/PH4N7OMx/Gdesktop/releases/latest";
 #endif // OS_WIN_STORE || OS_MAC_STORE
 		}();
 		UrlClickHandler::Open(url);
 	} else {
-		cSetAutoUpdate(true);
+		if (!UseGithubUpdates) {
+			cSetAutoUpdate(true);
+		}
 		const auto window = Core::IsAppLaunched()
 			? Core::App().activePrimaryWindow()
 			: nullptr;
@@ -2404,8 +2718,7 @@ void UpdateApplication() {
 			}
 			window->widget()->showFromTray();
 		}
-		cSetLastUpdateCheck(0);
-		Core::UpdateChecker().start();
+		Core::UpdateChecker().checkNow();
 	}
 }
 

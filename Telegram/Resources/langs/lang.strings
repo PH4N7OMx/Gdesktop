@@ -10165,6 +10165,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "jel_IntroAbout" = "Welcome to the GummyGram Desktop.\nMake Telegram your own.";
 "jel_AboutText1" = "ToS breaking Telegram client based on {api_link}.";
 "jel_UpdateGummyGram" = "Update GummyGram";
+"jel_UpdateAvailable" = "Version {version} is available";
+"jel_DownloadUpdate" = "Download update";
+"jel_ReleaseNotes" = "What's new";
+"jel_UpdateProxy" = "Updates can't use an MTProto proxy";
+"jel_UpdateBusy" = "The update is ready. Finish any calls, recordings, transfers or exports, then try again.";
 "jel_UtilityRestartRequired" = "The app will close in 5 seconds.";
 "jel_SettingsRecentStickersCount" = "Recent Stickers Count";
 "jel_DisableMentions" = "Disable Mentions";

@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "core/core_screenshot_protection.h"
 #include "core/core_settings.h"
+#include "core/update_channel.h"
 #include "core/update_checker.h"
 #include "core/shortcuts.h"
 #include "core/sandbox.h"
@@ -58,6 +59,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_cloud_manager.h"
 #include "lang/lang_hardcoded.h"
 #include "lang/lang_instance.h"
+#include "lang/lang_keys.h"
 #include "inline_bots/bot_attach_web_view.h"
 #include "mainwidget.h"
 #include "tray.h"
@@ -72,6 +74,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_config.h"
 #include "mtproto/web_proxy/web_proxy_transport.h"
 #include "speech/speech_catalog.h"
+#include "media/audio/media_audio_capture.h"
 #include "media/audio/media_audio_track.h"
 #include "media/player/media_player_instance.h"
 #include "media/player/media_player_float.h"
@@ -222,7 +225,7 @@ Application::Application()
 
 	_domain->activeSessionChanges(
 	) | rpl::on_next([=](Main::Session *session) {
-		if (session && !UpdaterDisabled()) { // #TODO multi someSessionValue
+		if (session && !UseGithubUpdates && !UpdaterDisabled()) { // #TODO multi someSessionValue
 			UpdateChecker().setMtproto(session);
 		}
 	}, _lifetime);
@@ -339,6 +342,21 @@ void Application::run() {
 	if (!Test::ApplyStartupOverrides()) {
 		Quit();
 		return;
+	}
+
+	if (UseGithubUpdates
+		&& !UpdaterDisabled()
+		&& cAutoUpdate()
+		&& !cNoStartUpdate()
+		&& !cManyInstance()
+		&& !Test::SuppressUpdateChecks()
+		&& checkReadyUpdate(true)) {
+		cSetRestartingUpdate(true);
+		Quit();
+		if (Quitting()) {
+			return;
+		}
+		cSetRestartingUpdate(false);
 	}
 
 	ValidateScale();
@@ -1290,6 +1308,25 @@ bool Application::downloadPreventsQuit() {
 }
 
 bool Application::preventsQuit(QuitReason reason) {
+	if (UseGithubUpdates && cRestartingUpdate()) {
+		const auto capture = Media::Capture::instance();
+		const auto sending = _domain->started()
+			&& ranges::any_of(_domain->accounts(), [](const Main::Domain::AccountWithIndex &entry) {
+				const auto session = entry.account->maybeSession();
+				return session && (session->uploadsInProgress()
+					|| session->api().stories().posting());
+			});
+		if (_calls->inCall()
+			|| _calls->inGroupCall()
+			|| (capture && capture->started())
+			|| _exportManager->inProgress()
+			|| _downloadManager->loadingInProgress()
+			|| sending) {
+			Ui::show(Ui::MakeInformBox(tr::jel_UpdateBusy(tr::now)),
+				Ui::LayerOption::KeepOther);
+			return true;
+		}
+	}
 	if (exportPreventsQuit()
 		|| storyPostPreventsQuit()
 		|| uploadPreventsQuit()
@@ -2344,8 +2381,11 @@ void SetLaunchState(LaunchState state) {
 
 void Restart() {
    const auto updateReady = !UpdaterDisabled()
+	   && (!UseGithubUpdates || cAutoUpdate())
 	   && (UpdateChecker().state() == UpdateChecker::State::Ready);
-   if (updateReady) {
+   if (updateReady && UseGithubUpdates) {
+	   return InstallReadyUpdate();
+   } else if (updateReady) {
 	   cSetRestartingUpdate(true);
    } else {
 	   cSetRestarting(true);

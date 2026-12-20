@@ -26,4 +26,8 @@ PRIVATE
     desktop-app::external_auto_updates
 )
 
+if (WIN32 AND DESKTOP_APP_WIN7_BASELINE)
+    target_link_libraries(test_update_unpack PRIVATE desktop-app::lib_base)
+endif()
+
 set_target_properties(test_update_unpack PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

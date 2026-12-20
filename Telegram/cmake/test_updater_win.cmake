@@ -7,6 +7,10 @@
 add_executable(test_updater_win)
 init_target(test_updater_win "(tests)")
 
+if (GUMMYGRAM_GITHUB_UPDATES)
+    target_compile_definitions(test_updater_win PRIVATE GUMMYGRAM_GITHUB_UPDATES)
+endif()
+
 get_filename_component(updater_base_loc lib_base REALPATH)
 target_include_directories(test_updater_win PRIVATE
     ${src_loc}

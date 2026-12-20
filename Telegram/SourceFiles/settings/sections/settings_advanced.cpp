@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/launcher.h"
 #include "core/update_channel.h"
 #include "core/update_checker.h"
+#include "core/update_github.h"
 #include "data/data_auto_download.h"
 #include "data/data_session.h"
 #include "export/export_manager.h"
@@ -1088,7 +1089,22 @@ void SetDefaultStatus(
 		const QString &version) {
 	using State = Core::UpdateChecker::State;
 	const auto state = checker.state();
+	update->setVisible(state == State::Available
+		|| state == State::Ready
+		|| (Core::UseGithubUpdates && !cAutoUpdate() && state == State::Download));
+	if (state != State::Download) {
+		downloading->fire(false);
+	}
 	switch (state) {
+	case State::Checking:
+		texts->fire(tr::lng_settings_update_checking(tr::now));
+		break;
+	case State::Available:
+		texts->fire(tr::jel_UpdateAvailable(
+			tr::now,
+			lt_version,
+			checker.releaseTag().mid(1)));
+		break;
 	case State::Download:
 		ShowDownloadProgress(
 			texts,
@@ -1099,7 +1115,6 @@ void SetDefaultStatus(
 		break;
 	case State::Ready:
 		texts->fire(tr::lng_settings_update_ready(tr::now));
-		update->show();
 		break;
 	default:
 		texts->fire_copy(version);
@@ -1107,16 +1122,58 @@ void SetDefaultStatus(
 	}
 }
 
+[[nodiscard]] rpl::producer<QString> UpdateActionTitle() {
+	const auto checker = Core::UpdateChecker();
+	return rpl::merge(
+		tr::jel_UpdateGummyGram() | rpl::to_empty,
+		checker.available(),
+		checker.progress() | rpl::to_empty,
+		checker.ready()
+	) | rpl::map([=] {
+		using State = Core::UpdateChecker::State;
+		return (checker.state() == State::Available)
+			? tr::jel_DownloadUpdate(tr::now)
+			: (Core::UseGithubUpdates && checker.state() == State::Download)
+			? tr::lng_cancel(tr::now)
+			: tr::jel_UpdateGummyGram(tr::now);
+	}) | rpl::distinct_until_changed();
+}
+
+void UpdateAction() {
+	auto checker = Core::UpdateChecker();
+	if (checker.state() == Core::UpdateChecker::State::Available) {
+		checker.download();
+	} else if (Core::UseGithubUpdates
+		&& checker.state() == Core::UpdateChecker::State::Download
+		&& !cAutoUpdate()) {
+		checker.stop();
+	} else {
+		Core::InstallReadyUpdate();
+	}
+}
+
+void OpenReleaseNotes() {
+	File::OpenUrl(Core::Updates::GithubReleaseLink(Core::UpdateChecker().releaseTag()));
+}
+
 void SubscribeToUpdateChecker(
 		const Core::UpdateChecker &checker,
 		not_null<Ui::SlideWrap<Ui::VerticalLayout>*> options,
 		not_null<rpl::event_stream<QString>*> texts,
 		not_null<rpl::event_stream<bool>*> downloading,
-		not_null<Ui::SettingsButton*> update) {
-	checker.checking() | rpl::on_next([=] {
-		options->setAttribute(Qt::WA_TransparentForMouseEvents);
-		texts->fire(tr::lng_settings_update_checking(tr::now));
-		downloading->fire(false);
+		not_null<Ui::SettingsButton*> update,
+		const QString &version) {
+	rpl::merge(
+		rpl::single(rpl::empty),
+		checker.checking(),
+		checker.available(),
+		checker.cancelled(),
+		checker.ready()
+	) | rpl::on_next([=] {
+		options->setAttribute(
+			Qt::WA_TransparentForMouseEvents,
+			checker.state() == Core::UpdateChecker::State::Checking);
+		SetDefaultStatus(checker, texts, downloading, update, version);
 	}, options->lifetime());
 	checker.isLatest() | rpl::on_next([=] {
 		options->setAttribute(Qt::WA_TransparentForMouseEvents, false);
@@ -1134,13 +1191,10 @@ void SubscribeToUpdateChecker(
 	}, options->lifetime());
 	checker.failed() | rpl::on_next([=] {
 		options->setAttribute(Qt::WA_TransparentForMouseEvents, false);
-		texts->fire(tr::lng_settings_update_fail(tr::now));
-		downloading->fire(false);
-	}, options->lifetime());
-	checker.ready() | rpl::on_next([=] {
-		options->setAttribute(Qt::WA_TransparentForMouseEvents, false);
-		texts->fire(tr::lng_settings_update_ready(tr::now));
-		update->show();
+		update->hide();
+		texts->fire((Core::UseGithubUpdates && Core::App().settings().proxy().isMtprotoOnly())
+			? tr::jel_UpdateProxy(tr::now)
+			: tr::lng_settings_update_fail(tr::now));
 		downloading->fire(false);
 	}, options->lifetime());
 }
@@ -1206,7 +1260,7 @@ void BuildUpdateSection(SectionBuilder &builder, bool atTop) {
 			downloading->events_starting_with(
 				checker.state() == Core::UpdateChecker::State::Download)
 		) | rpl::map([](bool check, bool downloading) {
-			return check && !downloading;
+			return (Core::UseGithubUpdates && !check) || (check && !downloading);
 		});
 	}
 	auto options = (Ui::SlideWrap<Ui::VerticalLayout>*)nullptr;
@@ -1214,6 +1268,7 @@ void BuildUpdateSection(SectionBuilder &builder, bool atTop) {
 	auto check = (Ui::SettingsButton*)nullptr;
 	builder.scope([&] {
 		install = (cAlphaVersion()
+			|| Core::UseGithubUpdates
 			|| Core::BuildIsCanary
 			|| KSandbox::isInside())
 			? nullptr
@@ -1230,9 +1285,7 @@ void BuildUpdateSection(SectionBuilder &builder, bool atTop) {
 			.title = tr::lng_settings_check_now(),
 			.st = &st::settingsButtonNoIcon,
 			.onClick = [] {
-				Core::UpdateChecker checker;
-				cSetLastUpdateCheck(0);
-				checker.start();
+				Core::UpdateChecker().checkNow();
 			},
 			.keywords = { u"check"_q, u"update"_q, u"version"_q },
 		});
@@ -1243,7 +1296,7 @@ void BuildUpdateSection(SectionBuilder &builder, bool atTop) {
 	if (check && container) {
 		const auto update = Ui::CreateChild<Ui::SettingsButton>(
 			check,
-			tr::lng_update_telegram(),
+			UpdateActionTitle(),
 			st::settingsUpdate);
 		update->hide();
 		check->widthValue() | rpl::on_next([=](int width) {
@@ -1283,14 +1336,16 @@ void BuildUpdateSection(SectionBuilder &builder, bool atTop) {
 		}
 
 		Core::UpdateChecker checker;
-		SubscribeToUpdateChecker(checker, options, texts, downloading, update);
-		SetDefaultStatus(checker, texts, downloading, update, version);
-
-		update->setClickedCallback([] {
-			if (!Core::UpdaterDisabled()) {
-				Core::checkReadyUpdate();
-			}
-			Core::Restart();
+		SubscribeToUpdateChecker(checker, options, texts, downloading, update, version);
+		update->setClickedCallback(UpdateAction);
+	}
+	if (Core::UseGithubUpdates) {
+		builder.addButton({
+			.id = u"advanced/release_notes"_q,
+			.title = tr::jel_ReleaseNotes(),
+			.st = &st::settingsButtonNoIcon,
+			.onClick = OpenReleaseNotes,
+			.keywords = { u"release"_q, u"changelog"_q, u"update"_q },
 		});
 	}
 
@@ -1495,6 +1550,7 @@ void SetupUpdate(not_null<Ui::VerticalLayout*> container) {
 			object_ptr<Ui::VerticalLayout>(container)));
 	const auto inner = options->entity();
 	const auto install = (cAlphaVersion()
+		|| Core::UseGithubUpdates
 		|| Core::BuildIsCanary
 		|| KSandbox::isInside())
 		? nullptr
@@ -1509,7 +1565,7 @@ void SetupUpdate(not_null<Ui::VerticalLayout*> container) {
 		st::settingsButtonNoIcon));
 	const auto update = Ui::CreateChild<Button>(
 		check,
-		tr::lng_update_telegram(),
+		UpdateActionTitle(),
 		st::settingsUpdate);
 	update->hide();
 	check->widthValue() | rpl::on_next([=](int width) {
@@ -1568,24 +1624,21 @@ void SetupUpdate(not_null<Ui::VerticalLayout*> container) {
 		downloading->events_starting_with(
 			checker.state() == Core::UpdateChecker::State::Download)
 	) | rpl::map([](bool check, bool downloading) {
-		return check && !downloading;
+		return (Core::UseGithubUpdates && !check) || (check && !downloading);
 	}));
 
-	SubscribeToUpdateChecker(checker, options, texts, downloading, update);
-	SetDefaultStatus(checker, texts, downloading, update, version);
+	SubscribeToUpdateChecker(checker, options, texts, downloading, update, version);
 
 	check->addClickHandler([] {
-		Core::UpdateChecker checker;
-
-		cSetLastUpdateCheck(0);
-		checker.start();
+		Core::UpdateChecker().checkNow();
 	});
-	update->addClickHandler([] {
-		if (!Core::UpdaterDisabled()) {
-			Core::checkReadyUpdate();
-		}
-		Core::Restart();
-	});
+	update->addClickHandler(UpdateAction);
+	if (Core::UseGithubUpdates) {
+		container->add(object_ptr<Button>(
+			container,
+			tr::jel_ReleaseNotes(),
+			st::settingsButtonNoIcon))->addClickHandler(OpenReleaseNotes);
+	}
 }
 
 void SetupWindowTitleContent(

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/crash_reports.h"
 #include "core/application.h"
 #include "core/sandbox.h"
+#include "core/update_channel.h"
 #include "core/update_checker.h"
 #include "core/ui_integration.h"
 #include "core/version.h"
@@ -315,13 +316,13 @@ LastCrashedWindow::LastCrashedWindow(
 , _reportSaved(false)
 , _sendingState(crashdump.isEmpty() ? SendingNoReport : SendingUpdateCheck)
 , _updating(this)
-, _updaterData(Core::UpdaterDisabled()
+, _updaterData((Core::UpdaterDisabled() || Core::UseGithubUpdates)
 	? nullptr
 	: std::make_unique<UpdaterData>(this))
 , _launch(std::move(launch)) {
 	excludeReportUsername();
 
-#ifndef TDESKTOP_DISABLE_AUTOUPDATE
+#if !defined TDESKTOP_DISABLE_AUTOUPDATE && !defined GUMMYGRAM_GITHUB_UPDATES
 	const auto &settings = JelSettings::getInstance();
 	if (!settings.crashReporting()) {
 #else

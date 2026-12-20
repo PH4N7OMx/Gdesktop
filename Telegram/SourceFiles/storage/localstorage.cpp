@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/file_location.h"
+#include "core/update_channel.h"
 #include "core/update_checker.h"
 #include "core/version.h"
 #include "data/data_document.h"
@@ -566,7 +567,7 @@ const QString &readAutoupdatePrefixRaw() {
 }
 
 void writeAutoupdatePrefix(const QString &prefix) {
-	if (Core::UpdaterDisabled()) {
+	if (Core::UseGithubUpdates || Core::UpdaterDisabled()) {
 		return;
 	}
 
@@ -597,7 +598,9 @@ QString readAutoupdatePrefix() {
 QString updateManifestFile() {
 	Expects(!Core::UpdaterDisabled());
 
-	return cWorkingDir() + "tdata/update-manifest";
+	return cWorkingDir() + (Core::UseGithubUpdates
+		? u"tdata/gummy-update-manifest"_q
+		: u"tdata/update-manifest"_q);
 }
 
 // The file holds the detached 64-byte root Ed25519 signature followed by

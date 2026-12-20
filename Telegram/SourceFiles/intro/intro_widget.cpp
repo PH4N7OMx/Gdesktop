@@ -171,6 +171,7 @@ Widget::Widget(
 		rpl::merge(
 			rpl::single(rpl::empty),
 			checker.isLatest(),
+			checker.cancelled(),
 			checker.failed(),
 			checker.ready()
 		) | rpl::on_next([=] {
@@ -318,7 +319,7 @@ void Widget::checkUpdateStatus() {
 			this,
 			object_ptr<Ui::RoundButton>(
 				this,
-				tr::lng_menu_update(),
+				tr::jel_UpdateGummyGram(),
 				st::defaultBoxButton));
 		_update->entity()->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 		if (!_showAnimation) {
@@ -327,8 +328,7 @@ void Widget::checkUpdateStatus() {
 		const auto stepHasCover = getStep()->hasCover();
 		_update->toggle(!stepHasCover, anim::type::instant);
 		_update->entity()->setClickedCallback([] {
-			Core::checkReadyUpdate();
-			Core::Restart();
+			Core::InstallReadyUpdate();
 		});
 	} else {
 		if (!_update) return;

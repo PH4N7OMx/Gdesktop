@@ -428,8 +428,17 @@ int main(int argc, char *argv[]) {
 			&error);
 		Check(embedded.has_value(), "embedded manifest verifies");
 		Check(embedded && embedded->version >= 1, "embedded manifest version");
+#ifdef GUMMYGRAM_GITHUB_UPDATES
+		Check(embedded && embedded->channels.size() == 1
+			&& embedded->channels.contains("stable")
+			&& embedded->keys.size() == 1 && embedded->keys.front().ed25519
+			&& embedded->keys.front().id == "gummy-stable-" + QByteArray::number(embedded->version)
+			&& embedded->channels.at("stable").front().front() == embedded->keys.front().id,
+			"GummyGram embeds only its stable release signer");
+#else
 		Check(embedded && embedded->channels.size() == 4,
 			"embedded manifest lists all four channels");
+#endif
 		Check(embedded && !embedded->keys.empty(),
 			"embedded manifest has usable keys");
 	}

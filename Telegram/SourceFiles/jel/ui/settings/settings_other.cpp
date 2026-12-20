@@ -176,7 +176,7 @@ void BuildDonations(SectionBuilder &builder) {
 }
 
 void BuildCrashReporting(SectionBuilder &builder, JelSectionBuilder &jel) {
-#ifndef TDESKTOP_DISABLE_AUTOUPDATE
+#if !defined TDESKTOP_DISABLE_AUTOUPDATE && !defined GUMMYGRAM_GITHUB_UPDATES
 	builder.addSkip();
 	builder.addSubsectionTitle(tr::jel_CategoryOther());
 

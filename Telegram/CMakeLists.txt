@@ -72,7 +72,8 @@ if (WIN32)
 endif()
 
 include(cmake/generate_update_keys.cmake)
-generate_update_keys(Telegram ${res_loc}/update)
+include(cmake/gummy_updates.cmake)
+generate_update_keys(Telegram "${update_keys_loc}")
 
 if (DESKTOP_APP_TEST_APPS OR TDESKTOP_BUILD_UPDATE_TESTS)
     include(cmake/test_update_verify.cmake)
@@ -80,6 +81,9 @@ if (DESKTOP_APP_TEST_APPS OR TDESKTOP_BUILD_UPDATE_TESTS)
         include(cmake/test_update_unpack.cmake)
         if (WIN32 AND NOT build_winstore)
             include(cmake/test_updater_win.cmake)
+            if (GUMMYGRAM_GITHUB_UPDATES)
+                include(cmake/test_update_github.cmake)
+            endif()
         endif()
     endif()
 endif()
@@ -927,12 +931,15 @@ PRIVATE
     core/update_channel.h
     core/update_checker.cpp
     core/update_checker.h
+    core/update_github.cpp
+    core/update_github.h
     core/update_keys.cpp
     core/update_keys.h
     core/update_unpack.cpp
     core/update_unpack.h
     core/update_verify.cpp
     core/update_verify.h
+    core/update_windows_files.h
     core/utils.cpp
     core/utils.h
     core/version.h
@@ -3570,6 +3577,14 @@ if (NOT DESKTOP_APP_DISABLE_AUTOUPDATE AND NOT build_macstore AND NOT build_wins
     )
 
     if (WIN32)
+        if (GUMMYGRAM_GITHUB_UPDATES)
+            target_compile_definitions(Updater PRIVATE
+                GUMMYGRAM_GITHUB_UPDATES
+                ${gummy_version_definitions}
+            )
+            nice_target_sources(Updater ${res_loc} PRIVATE winrc/Updater.rc)
+            target_include_directories(Updater PRIVATE ${src_loc})
+        endif()
         get_filename_component(lib_base_loc lib_base REALPATH)
         nice_target_sources(Updater ${lib_base_loc}
         PRIVATE
@@ -3607,9 +3622,13 @@ if (NOT DESKTOP_APP_DISABLE_AUTOUPDATE AND NOT build_macstore AND NOT build_wins
         )
     endif()
 
-    if (DESKTOP_APP_SPECIAL_TARGET)
+    if (DESKTOP_APP_SPECIAL_TARGET OR GUMMYGRAM_GITHUB_UPDATES)
         add_executable(Packer)
         init_target(Packer)
+
+        if (GUMMYGRAM_GITHUB_UPDATES)
+            target_compile_definitions(Packer PRIVATE PACKER_DISABLE_PRIVATE)
+        endif()
 
         add_dependencies(Telegram Packer)
 

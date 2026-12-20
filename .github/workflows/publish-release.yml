@@ -2,82 +2,244 @@ name: Publish GummyGram
 
 on:
   workflow_call:
+    inputs:
+      signed_updates:
+        type: boolean
+        required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  publish:
-    name: Publish stable packages
+  plan:
+    name: Check the release version
+    if: github.repository == 'PH4N7OMx/Gdesktop' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      previous: ${{ steps.release.outputs.previous }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           sparse-checkout: |
             Telegram/build/version
+            Telegram/build/gummy_updates.py
+            Telegram/build/verify_jelly_runtime.py
             docs/releases
           sparse-checkout-cone-mode: false
 
       - name: Check stable version and release notes
         id: release
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ inputs.signed_updates }}
         run: |
           set -euo pipefail
           version=$(awk '$1 == "AppVersionStr" {print $2}' Telegram/build/version)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$SIGNED" == true ]]; then
+            version=$(python3 Telegram/build/gummy_updates.py info | sed -n 's/^version=//p')
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
           if ! grep -Eq '^BetaChannel +0$' Telegram/build/version ||
              ! grep -Eq '^AlphaVersion +0$' Telegram/build/version ||
              [[ ! -s "docs/releases/$version.md" ]]; then
             echo "No stable release requested for $version."
             exit 0
           fi
-          existing=$(git ls-remote --refs origin "refs/tags/v$version")
-          if [[ -n "$existing" ]]; then
+          git ls-remote --tags --refs origin 'refs/tags/v*' | cut -f2 > tags.txt
+          if grep -Fxq "refs/tags/v$version" tags.txt; then
             echo "Tag v$version already exists; keeping the published files."
             exit 0
           fi
+          previous=$(sed -nE 's@^refs/tags/(v[0-9]+(\.[0-9]+){3})$@\1@p' tags.txt | sort -V | tail -1)
+          if [[ -n "$previous" ]]; then
+            if [[ "$SIGNED" != true ]]; then
+              echo "::error::A stable updater is already live. Refusing to replace Latest without its index."
+              exit 1
+            fi
+            gh release download "$previous" --repo "$GITHUB_REPOSITORY" -p gummygram-stable-v1.json
+            python3 Telegram/build/gummy_updates.py info --previous gummygram-stable-v1.json --previous-tag "$previous"
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)" == "$GITHUB_SHA" ]]
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  sign:
+    name: Sign the Windows update
+    needs: plan
+    if: inputs.signed_updates && needs.plan.outputs.version != ''
+    environment: gummygram-stable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            Telegram/build/version
+            Telegram/build/gummy_update_keys.py
+            Telegram/build/gummy_updates.py
+            Telegram/build/verify_jelly_runtime.py
+            Telegram/Resources/gummy-update
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: GummyGram-signing-input
+          path: request
+      - name: Validate the root signature before accessing the release key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)" == "$GITHUB_SHA" ]]
+          if ! /usr/bin/python3 -c 'import cryptography'; then
+            sudo apt-get update
+            sudo apt-get install -y python3-cryptography
+          fi
+          /usr/bin/python3 Telegram/build/gummy_update_keys.py verify
+      - name: Sign the stable Windows x64 request
+        env:
+          GUMMY_RELEASE_KEY: ${{ secrets.GUMMY_RELEASE_KEY }}
+        run: |
+          /usr/bin/python3 Telegram/build/gummy_update_keys.py sign \
+            --request request/signing-input.bin --output stable.sig
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: GummyGram-update-signature
+          path: stable.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: Verify and install the signed update in a disposable folder
+    runs-on: windows-2022
+    needs: [plan, sign]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Telegram/build
+            Telegram/Resources/gummy-update
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: needs.plan.outputs.previous != ''
+        with:
+          ref: refs/tags/${{ needs.plan.outputs.previous }}
+          persist-credentials: false
+          path: previous
+          sparse-checkout: Telegram/Resources/gummy-update
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: GummyGram-Windows-x64
+          path: portable
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: GummyGram-update-tools
+          path: tools
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: GummyGram-update-signature
+          path: signature
+      - name: Fetch the previous portable as test data
+        if: needs.plan.outputs.previous != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: gh release download $env:PREVIOUS --repo $env:GITHUB_REPOSITORY -p Windows.zip
+      - name: Verify the envelope, portable contents and file replacement
+        shell: pwsh
+        env:
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          $trust = @()
+          $before = @()
+          if ($env:PREVIOUS) {
+            $trust = '--previous-public', 'previous/Telegram/Resources/gummy-update'
+            $before = '--previous', 'Windows.zip'
+          }
+          python Telegram/build/gummy_updates.py finish --directory portable/GummyGram `
+            --packer tools/Packer.exe --verifier tools/test_update_github.exe `
+            --request tools --signature signature/stable.sig --output signed @trust
+          if ($LASTEXITCODE) { throw 'Signed update verification failed.' }
+          python Telegram/build/tests/smoke_gummy_update.py portable/GummyGram @before
+          if ($LASTEXITCODE) { throw 'Windows update installation failed.' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: GummyGram-signed-update
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish stable packages
+    needs: [plan, verify]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.version != '' &&
+      ((inputs.signed_updates && needs.verify.result == 'success') ||
+       (!inputs.signed_updates && needs.verify.result == 'skipped'))
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SIGNED: ${{ inputs.signed_updates }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            Telegram/build/version
+            Telegram/build/gummy_updates.py
+            Telegram/build/verify_jelly_runtime.py
+            docs/releases
+
       - name: Download Linux package
-        if: steps.release.outputs.version != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: GummyGram-Linux
           path: release-assets
 
       - name: Download macOS package
-        if: steps.release.outputs.version != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: GummyGram-macOS
           path: release-assets
 
       - name: Download Windows binaries
-        if: steps.release.outputs.version != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: GummyGram-Windows-x64
           path: windows-package
 
+      - name: Download the verified update and discovery index
+        if: inputs.signed_updates
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: GummyGram-signed-update
+          path: release-assets
+
       - name: Package Windows release asset
-        if: steps.release.outputs.version != ''
         working-directory: windows-package
         run: |
           test -s GummyGram/GummyGram.exe
           test -s GummyGram/modules/x64/d3d/d3dcompiler_47.dll
           test -s GummyGram/modules/x64/TelegramWidgetHelper.exe
           test -s GummyGram/jelly-runtime/jelly-plugin-host.exe
+          if [[ "$SIGNED" == true ]]; then test -s GummyGram/Updater.exe; fi
           zip -qr ../release-assets/Windows.zip GummyGram
 
       - name: Publish all packages from this commit
-        if: steps.release.outputs.version != ''
         working-directory: release-assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
           tar -tzf Linux.tar.gz > linux-files.txt
@@ -85,13 +247,35 @@ jobs:
           grep -Fxq 'jelly-runtime/jelly-plugin-host' linux-files.txt
           test -s macOS.dmg
           unzip -tq Windows.zip
-          sha256sum Linux.tar.gz macOS.dmg Windows.zip > SHA256SUMS.txt
+          assets=(Linux.tar.gz macOS.dmg Windows.zip)
+          if [[ "$SIGNED" == true ]]; then
+            python3 ../Telegram/build/gummy_updates.py verify-assets .
+            build=$(awk '$1 == "GummyBuild" {print $2}' ../Telegram/build/version)
+            assets+=("td-update-win-x64-$build" gummygram-stable-v1.json)
+          fi
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          assets+=(SHA256SUMS.txt)
           head=$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)
           if [[ "$head" != "$GITHUB_SHA" ]]; then
             echo "A newer dev commit superseded this build."
             exit 0
           fi
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+          tag=$(git ls-remote --refs origin "refs/tags/v$VERSION")
+          [[ -z "$tag" ]]
+          gh release create "v$VERSION" --draft --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "GummyGram $VERSION" \
             --notes-file "../docs/releases/$VERSION.md" \
-            Linux.tar.gz macOS.dmg Windows.zip SHA256SUMS.txt
+            "${assets[@]}"
+          id=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > draft.json
+          jq -e --arg sha "$GITHUB_SHA" --arg tag "v$VERSION" \
+            '.draft and .tag_name == $tag and .target_commitish == $sha and
+             all(.assets[]; .state == "uploaded")' draft.json
+          sha256sum "${assets[@]}" | sort > local.txt
+          jq -r '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' draft.json | sort > remote.txt
+          diff -u local.txt remote.txt
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)" == "$GITHUB_SHA" ]]
+          tag=$(git ls-remote --refs origin "refs/tags/v$VERSION")
+          [[ -z "$tag" ]]
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
+            -F draft=false -f make_latest=true --silent

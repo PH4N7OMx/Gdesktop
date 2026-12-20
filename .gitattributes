@@ -6,6 +6,9 @@
 Telegram/build/prepare/qt5-static-angle.patch text eol=lf
 *.bat text eol=crlf
 Telegram/build/libraries_prune.sh text eol=lf
+Telegram/Resources/gummy-update/manifest.min.json -text
+Telegram/Resources/gummy-update/manifest.sig binary
+Telegram/Resources/gummy-update/root-public.pem -text
 tools/rules/laws/fixtures/**/*.cpp -text whitespace=cr-at-eol
 tools/rules/laws/fixtures/closer-mixed-indent/*.cpp whitespace=cr-at-eol,-space-before-tab
 tools/rules/laws/fixtures/closer-staged-argument/*.cpp whitespace=cr-at-eol,-space-before-tab

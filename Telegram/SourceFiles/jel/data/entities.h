@@ -6,10 +6,18 @@
 // Copyright @Radolyn, 2026
 #pragma once
 
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 using ID = long long;
+
+struct JelArchiveKey {
+	ID userId = 0;
+	ID dialogId = 0;
+	ID peerId = 0;
+};
 
 class JelMessageBase
 {
@@ -91,18 +99,7 @@ public:
 			dialogId == other.dialogId &&
 			enabled == other.enabled;
 	}
-	[[nodiscard]] QJsonObject toJson() const {
-		QJsonObject json;
-		json["id"] = QString::fromUtf8(id.data());
-		json["text"] = QString::fromStdString(text);
-		json["enabled"] = enabled;
-		json["reversed"] = reversed;
-		json["caseInsensitive"] = caseInsensitive;
-		if (dialogId.has_value()) {
-			json["dialogId"] = dialogId.value();
-		}
-		return json;
-	}
+
 };
 
 class RegexFilterGlobalExclusion

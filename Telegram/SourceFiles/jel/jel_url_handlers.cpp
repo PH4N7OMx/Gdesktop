@@ -9,7 +9,7 @@
 #include "lang_auto.h"
 #include "mainwindow.h"
 #include "jel/ui/settings/settings_main.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
 #include "base/qthelp_url.h"
 #include "boxes/abstract_box.h"
 #include "core/application.h"

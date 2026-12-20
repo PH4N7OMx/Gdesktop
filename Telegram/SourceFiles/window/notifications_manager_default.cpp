@@ -50,7 +50,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // GummyGram includes
 #include "jel/jel_settings.h"
 #include "jel/features/streamer_mode/streamer_mode.h"
-#include "jel/utils/telegram_helpers.h"
 
 
 namespace Window {

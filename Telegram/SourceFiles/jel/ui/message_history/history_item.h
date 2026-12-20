@@ -53,10 +53,13 @@ public:
 
 	void refreshView(not_null<HistoryView::ElementDelegate*> delegate);
 	void clearView();
+	void setSentDate(TimeId date) { _sentDate = date; }
+	[[nodiscard]] TimeId sentDate() const { return _sentDate; }
 
 private:
 	HistoryItem *_data = nullptr;
 	std::unique_ptr<HistoryView::Element> _view;
+	TimeId _sentDate = 0;
 
 };
 

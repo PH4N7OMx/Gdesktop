@@ -12,11 +12,12 @@
 #include "api/api_attached_stickers.h"
 #include "jel/data/messages_storage.h"
 #include "jel/ui/message_history/history_section.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/data/entities.h"
 #include "base/call_delayed.h"
 #include "base/unixtime.h"
 #include "base/platform/base_platform_info.h"
 #include "base/qt/qt_key_modifiers.h"
+#include "boxes/share_box.h"
 #include "boxes/sticker_set_box.h"
 #include "boxes/peers/edit_participant_box.h"
 #include "chat_helpers/message_field.h"
@@ -709,6 +710,9 @@ void InnerWidget::restoreState(not_null<SectionMemento*> memento) {
 	for (auto &item : _items) {
 		item.refreshView(this);
 		_itemsByData.emplace(item->data(), item.get());
+		if (const auto date = item.sentDate()) {
+			_itemDates.emplace(item->data(), date);
+		}
 	}
 	_messageIds = memento->takeMessageIds();
 	_upLoaded = memento->upLoaded();
@@ -757,11 +761,10 @@ void InnerWidget::preloadMore(Direction direction) {
 	const auto minId = (direction == Direction::Up) ? 0 : _maxId;
 	const auto perPage = _items.empty() ? kMessagesFirstPage : kMessagesPerPage;
 
-	const auto reqNum = ++_loadRequestNum;
+	const auto reqNum = _loadRequestNum;
 
 	const auto messageId = _messageId;
-	const auto userId = session().userId().bare & PeerId::kChatTypeMask;
-	const auto dialogId = getDialogIdFromPeer(_peer);
+	const auto key = JelMessages::archiveKey(_peer);
 	const auto topicId = _topicId;
 	const auto searchQuery = _searchQuery;
 
@@ -770,9 +773,18 @@ void InnerWidget::preloadMore(Direction direction) {
 	crl::async([=] {
 		auto messages = messageId
 			? JelMessages::getEditedMessages(
-				userId, dialogId, messageId.bare, minId, maxId, perPage)
+				key,
+				messageId.bare,
+				minId,
+				maxId,
+				perPage)
 			: JelMessages::getDeletedMessages(
-				userId, dialogId, topicId, minId, maxId, perPage, searchQuery);
+				key,
+				topicId,
+				minId,
+				maxId,
+				perPage,
+				searchQuery);
 
 		crl::on_main([=, messages = std::move(messages)]() mutable
 		{
@@ -823,6 +835,7 @@ void InnerWidget::addMessages(Direction direction, const std::vector<JelMessageB
 			MsgId realId)
 		{
 			if (sentDate) {
+				item.setSentDate(sentDate);
 				_itemDates.emplace(item->data(), sentDate);
 			}
 			if (!_messageId) {
@@ -1374,6 +1387,14 @@ void InnerWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		}
 	}
 
+	if (view && !_messageId && !isUponSelected && view->data()->richPage()) {
+		const auto id = view->data()->fullId();
+		_menu->addAction(tr::lng_context_forward_msg(tr::now), [=] {
+			if (const auto item = session().data().message(id)) {
+				FastShareMessage(_controller, item);
+			}
+		}, &st::menuIconForward);
+	}
 	if (view && !_messageId) {
 		const auto i = _originalIds.find(view->data());
 		if (i != _originalIds.end()) {

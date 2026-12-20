@@ -98,7 +98,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QMimeData>
 
 // GummyGram includes
-#include "jel/features/forward/jel_forward.h"
 
 
 namespace {
@@ -633,9 +632,7 @@ bool MainWidget::setForwardDraft(
 			.forward = &items,
 			.ignoreSlowmodeCountdown = true,
 		});
-	// allow opening chat that
-	// already have some forward task
-	if (error && !JelForward::isForwarding(history->peer->id)) {
+	if (error) {
 		Data::ShowSendErrorToast(_controller, history->peer, error);
 		return false;
 	}

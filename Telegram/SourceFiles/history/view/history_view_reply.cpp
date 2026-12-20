@@ -42,7 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_polls.h"
 
 // GummyGram includes
-#include "jel/jel_settings.h"
+#include "jel/features/message_shot/render_options.h"
 
 
 namespace HistoryView {
@@ -893,8 +893,7 @@ void Reply::paint(
 	}
 	Ui::Text::ValidateQuotePaintCache(*cache, quoteSt);
 	Ui::Text::FillQuotePaint(p, rect, *cache, quoteSt);
-	const auto &settings = JelSettings::getInstance();
-	if (!settings.simpleQuotesAndReplies() && backgroundEmojiData) {
+	if (backgroundEmojiData && !JelFeatures::MessageShot::simpleQuotesAndReplies()) {
 		ValidateBackgroundEmoji(
 			backgroundEmojiId,
 			colorCollectible,

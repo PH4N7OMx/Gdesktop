@@ -33,7 +33,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // GummyGram includes
 #include "jel/jel_settings.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "jel/features/ghost/ghost_actions.h"
 
 namespace {
 

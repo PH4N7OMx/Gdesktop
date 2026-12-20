@@ -149,8 +149,10 @@ void WriteCachedUrl(const QString &cacheKey, const QString &url) {
 	QDir().mkpath(AvatarsDir());
 	auto file = QSaveFile(UrlFilePath(cacheKey));
 	if (file.open(QIODevice::WriteOnly)) {
-		file.write(url.toUtf8());
-		file.commit();
+		const auto data = url.toUtf8();
+		if (file.write(data) != data.size() || !file.commit()) {
+			LOG(("JelAvatarResolver: could not update avatar URL cache."));
+		}
 	}
 }
 
@@ -208,9 +210,6 @@ void JelAvatarResolver::resolve(not_null<UserData*> user) {
 	const auto checkIt = _lastHtmlCheck.find(cacheKey);
 	if (checkIt != _lastHtmlCheck.end()
 		&& checkIt->second + kHtmlRecheckInterval > crl::now()) {
-		if (!user->hasUserpic()) {
-			applyFromDiskCache(user, cacheKey);
-		}
 		return;
 	}
 
@@ -311,12 +310,14 @@ void JelAvatarResolver::fetchHtml(ResolveTask task) {
 			if (const auto session = task.session.get()) {
 				const auto user = session->data().user(task.userId);
 				const auto it = _appliedPhotoIds.find(UserpicKey(user));
-				if (it != _appliedPhotoIds.end() && it->second == user->userpicPhotoId()) {
+				const auto applied = it != _appliedPhotoIds.end()
+					&& it->second == user->userpicPhotoId();
+				_appliedPhotoIds.erase(UserpicKey(user));
+				if (applied) {
 					user->setUserpic(PhotoId(), ImageLocation(), false);
 					user->session().changes().peerUpdated(user, UpdateFlag::Photo);
 				}
 			}
-			_appliedPhotoIds.erase(UserpicKey(currentUser(task)));
 			onRequestDone(task.cacheKey);
 			return;
 		}
@@ -431,6 +432,21 @@ UserData *JelAvatarResolver::currentUser(const ResolveTask &task) const {
 }
 
 void JelAvatarResolver::onRequestDone(const QString &cacheKey) {
+	const auto now = crl::now();
+	const auto prune = [&](auto &cache, crl::time ttl) {
+		if (cache.size() < kMaxQueuedRequests) {
+			return;
+		}
+		for (auto i = cache.begin(); i != cache.end();) {
+			if (i->second + ttl <= now) {
+				i = cache.erase(i);
+			} else {
+				++i;
+			}
+		}
+	};
+	prune(_negativeCache, 0);
+	prune(_lastHtmlCheck, kHtmlRecheckInterval);
 	_inProgress.erase(cacheKey);
 	--_activeRequests;
 	processQueue();

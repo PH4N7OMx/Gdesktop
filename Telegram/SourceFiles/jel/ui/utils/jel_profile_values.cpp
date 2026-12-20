@@ -7,7 +7,7 @@
 #include "jel/ui/utils/jel_profile_values.h"
 
 #include "jel/jel_settings.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
 #include "data/data_peer.h"
 #include "lang/lang_text_entity.h"
 

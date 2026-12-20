@@ -84,7 +84,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // GummyGram includes
 #include "jel/jel_settings.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/features/ghost/ghost_actions.h"
+#include "jel/ui/peer_badges.h"
+#include "jel/utils/peer_lookup.h"
 #include "boxes/abstract_box.h"
 #include "styles/style_jel_icons.h"
 #include "lang_auto.h"

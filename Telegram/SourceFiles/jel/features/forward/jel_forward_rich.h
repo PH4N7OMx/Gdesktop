@@ -10,12 +10,19 @@
 #include "history/history_item.h"
 #include "main/main_session.h"
 
+#include <memory>
+
+namespace Iv {
+struct RichPage;
+} // namespace Iv
+
 namespace JelForward {
 
 bool forwardRichMessage(
 	not_null<Main::Session*> session,
 	FullMsgId itemId,
 	const Api::SendAction &action,
-	Fn<bool()> cancelled = nullptr);
+	Fn<bool()> cancelled,
+	std::shared_ptr<const Iv::RichPage> page);
 
 } // namespace JelForward

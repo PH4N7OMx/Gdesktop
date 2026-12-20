@@ -1,4 +1,4 @@
-set(jelly_root "${CMAKE_SOURCE_DIR}/jellyplugins/v2")
+set(jelly_root "${CMAKE_SOURCE_DIR}/jellyplugins")
 include("${jelly_root}/host/macos_identity.cmake")
 
 add_executable(JellyPluginHost

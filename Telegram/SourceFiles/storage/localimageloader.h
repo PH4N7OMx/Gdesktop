@@ -135,11 +135,11 @@ struct SendingAlbum {
 
 	SendingAlbum();
 
-	[[nodiscard]] bool preparedMusicBatching() const;
-	[[nodiscard]] bool preparedMusicReady() const;
-	[[nodiscard]] std::shared_ptr<FilePrepareResult> preparedMusicSample() const;
+	[[nodiscard]] bool prepareTogether() const;
+	[[nodiscard]] bool preparedBatchReady() const;
+	[[nodiscard]] std::shared_ptr<FilePrepareResult> preparedSample() const;
 	[[nodiscard]] std::vector<std::shared_ptr<FilePrepareResult>>
-		takePreparedMusic();
+		takePreparedBatch();
 
 	void fillMedia(
 		not_null<HistoryItem*> item,
@@ -172,6 +172,8 @@ struct FileLoadTo {
 	Api::SendOptions options;
 	FullReplyTo replyTo;
 	MsgId replaceMediaOf;
+	Fn<void(FullMsgId)> localReady;
+	Fn<bool()> cancelled;
 };
 
 using UploadFileParts = std::vector<QByteArray>;

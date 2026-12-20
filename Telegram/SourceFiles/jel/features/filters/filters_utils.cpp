@@ -11,10 +11,13 @@
 #include "jel/jel_settings.h"
 #include "jel/data/jel_database.h"
 #include "jel/features/filters/filters_cache_controller.h"
-#include "jel/utils/telegram_helpers.h"
+#include "core/application.h"
+#include "jel/utils/peer_lookup.h"
 #include "base/qthelp_url.h"
+#include "base/weak_ptr.h"
 #include "boxes/abstract_box.h"
 #include "core/local_url_handlers.h"
+#include "crl/crl_on_main.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_document.h"
@@ -31,8 +34,6 @@
 #include "ui/boxes/confirm_box.h"
 #include "ui/toast/toast.h"
 
-#include <atomic>
-#include <chrono>
 #include <memory>
 #include <optional>
 #include <QByteArray>
@@ -41,7 +42,6 @@
 #include <QJsonArray>
 #include <qjsondocument.h>
 #include <QString>
-#include <thread>
 #include <vector>
 #include <QtNetwork/QHttpPart>
 #include <QtNetwork/QNetworkAccessManager>
@@ -213,82 +213,54 @@ std::vector<char> ParseFilterId(QString id) {
 	return std::vector(bytes.constData(), bytes.constData() + bytes.size());
 }
 
-PeerData *LoadedPeerFromDialogId(not_null<Data::Session*> data, ID dialogId) {
-	if (!dialogId) {
-		return nullptr;
-	}
-	const auto bare = (dialogId < 0) ? -dialogId : dialogId;
-	if (dialogId > 0) {
-		return data->userLoaded(UserId(bare));
-	}
-	if (const auto channel = data->channelLoaded(ChannelId(bare))) {
-		return channel;
-	}
-	return data->chatLoaded(ChatId(bare));
-}
+namespace {
 
-void ResolveFilterBackupPeers(const std::vector<QString> &peerHints) {
-	auto session = currentSession();
-	auto hintsCopy = peerHints;
-
-	crl::async([=]
-	{
-		for (const auto &entry : hintsCopy) {
-			const auto hint = ParsePeerResolveHint(entry);
-			if (!hint || hint->value.isEmpty()) {
-				continue;
-			}
-			auto latch = std::make_shared<TimedCountDownLatch>(1);
-			auto floodWait = std::make_shared<std::atomic_bool>(false);
-
-			auto onFail = [=](const MTP::Error &error)
-			{
-				if (MTP::IsFloodError(error.type())) {
-					floodWait->store(true);
-				}
-				latch->countDown();
-			};
-
-			crl::on_main([=]
-			{
-				if (hint->type == PeerResolveHintType::Username) {
-					session->api().request(MTPcontacts_ResolveUsername(
-						MTP_flags(0),
-						MTP_string(hint->value),
-						MTP_string()
-					)).done([=](const MTPcontacts_ResolvedPeer &result)
-					{
-						const auto &data = result.data();
-						session->data().processUsers(data.vusers());
-						session->data().processChats(data.vchats());
-						latch->countDown();
-					}).fail(onFail).send();
-				} else {
-					session->api().checkChatInvite(
-						hint->value,
-						[=](const MTPChatInvite &invite)
-						{
-							invite.match([=](const MTPDchatInvite &data)
-							{
-							}, [=](const MTPDchatInviteAlready &data)
-							{
-								session->data().processChat(data.vchat());
-							}, [=](const MTPDchatInvitePeek &data)
-							{
-								session->data().processChat(data.vchat());
-							});
-							latch->countDown();
-						},
-						onFail);
-				}
-			});
-			latch->await(std::chrono::seconds(20));
-			if (floodWait->load()) {
-				std::this_thread::sleep_for(std::chrono::seconds(20));
-			}
+void ResolveFilterBackupPeers(
+		not_null<Main::Session*> session,
+		std::shared_ptr<const std::vector<QString>> hints,
+		size_t index = 0) {
+	while (index < hints->size()) {
+		const auto hint = ParsePeerResolveHint((*hints)[index++]);
+		if (!hint || hint->value.isEmpty()) {
+			continue;
 		}
-	});
+		const auto next = [=] {
+			crl::on_main(session, [=] {
+				ResolveFilterBackupPeers(session, hints, index);
+			});
+		};
+		const auto fail = [=](const MTP::Error &error) {
+			if (!MTP::IsFloodError(error.type())) {
+				next();
+			}
+		};
+		if (hint->type == PeerResolveHintType::Username) {
+			session->api().request(MTPcontacts_ResolveUsername(
+				MTP_flags(0),
+				MTP_string(hint->value),
+				MTP_string()
+			)).done([=](const MTPcontacts_ResolvedPeer &result) {
+				const auto &data = result.data();
+				session->data().processUsers(data.vusers());
+				session->data().processChats(data.vchats());
+				next();
+			}).fail(fail).handleFloodErrors().send();
+		} else {
+			session->api().request(MTPmessages_CheckChatInvite(
+				MTP_string(hint->value)
+			)).done([=](const MTPChatInvite &invite) {
+				invite.match([](const MTPDchatInvite &) {
+				}, [=](const auto &data) {
+					session->data().processChat(data.vchat());
+				});
+				next();
+			}).fail(fail).handleFloodErrors().send();
+		}
+		return;
+	}
 }
+
+} // namespace
 
 void FilterUtils::importFromLink(const QString &link) {
 	if (link.isEmpty()) {
@@ -296,7 +268,9 @@ void FilterUtils::importFromLink(const QString &link) {
 		return;
 	}
 
-	const auto request = QNetworkRequest(QUrl(link));
+	auto request = QNetworkRequest(QUrl(link));
+	request.setTransferTimeout();
+	const auto session = base::make_weak(Core::App().domain().active().maybeSession());
 	const auto reply = _manager->get(request);
 	const auto failed = std::make_shared<bool>(false);
 
@@ -306,16 +280,13 @@ void FilterUtils::importFromLink(const QString &link) {
 		this,
 		[=]
 		{
-			if (*failed) {
+			if (*failed || !session || session.get() != Core::App().domain().active().maybeSession()) {
 				reply->deleteLater();
 				return;
 			}
 
 			const auto responseData = reply->readAll();
-
-			const auto jsonString = QString::fromUtf8(responseData);
-
-			if (jsonString.isNull()) {
+			if (responseData.isEmpty()) {
 				LOG(("FilterUtils: Invalid response."));
 				Ui::Toast::Show(tr::jel_FiltersToastFailImport(tr::now));
 
@@ -323,7 +294,7 @@ void FilterUtils::importFromLink(const QString &link) {
 				return;
 			}
 
-			handleResponse(jsonString.toUtf8());
+			handleResponse(responseData);
 			reply->deleteLater();
 		});
 
@@ -415,12 +386,16 @@ void FilterUtils::importFromJson(const QByteArray &json) {
 		return;
 	}
 
+	const auto session = base::make_weak(Core::App().domain().active().maybeSession());
 	auto box = Ui::MakeConfirmBox({
 		.text = ChangeSummaryText(changes),
 		.confirmed = [=](Fn<void()> close) {
 			close();
 			try {
-				applyChanges(changes);
+				if (!session || session.get() != Core::App().domain().active().maybeSession()) {
+					return;
+				}
+				applyChanges(session.get(), changes);
 				Ui::Toast::Show(tr::jel_FiltersToastSuccess(tr::now));
 			} catch (...) {
 				LOG(("FilterUtils: Failed to apply import changes"));
@@ -510,9 +485,9 @@ QString FilterUtils::exportFilters() {
 	jsonObject["removeExclusions"] = QJsonValue();
 
 	QJsonObject peers;
+	const auto session = Core::App().domain().active().maybeSession();
 	for (const auto &item : filters) {
-		const auto &session = currentSession();
-		if (!item.dialogId.has_value()) {
+		if (!session || !item.dialogId.has_value()) {
 			continue;
 		}
 		if (const auto peer = LoadedPeerFromDialogId(&session->data(), item.dialogId.value())) {
@@ -868,19 +843,8 @@ ApplyChanges FilterUtils::prepareChanges(const QJsonObject &root) {
 			bool parsed;
 			const auto dialogId = dialogIdStr.toLongLong(&parsed);
 
-			PeerData *peerMaybe = nullptr;
-			if (parsed) {
-				for (const auto &[index, account] : Core::App().domain().accounts()) {
-					if (const auto session = account->maybeSession()) {
-						if (const auto peer = LoadedPeerFromDialogId(&session->data(), dialogId)) {
-							peerMaybe = peer;
-							break;
-						}
-					}
-				}
-			}
-
-			if (!peerMaybe) {
+			const auto session = Core::App().domain().active().maybeSession();
+			if (parsed && session && !LoadedPeerFromDialogId(&session->data(), dialogId)) {
 				const auto resolverHint = peersJson.value(dialogIdStr).toString();
 				peersToBeResolved.push_back(resolverHint);
 			}
@@ -900,7 +864,7 @@ ApplyChanges FilterUtils::prepareChanges(const QJsonObject &root) {
 	return changes;
 }
 
-void FilterUtils::applyChanges(const ApplyChanges &changes) {
+void FilterUtils::applyChanges(not_null<Main::Session*> session, const ApplyChanges &changes) {
 	if (!changes.newFilters.empty()) {
 		for (const auto &filter : changes.newFilters) {
 			JelDatabase::addRegexFilter(filter);
@@ -933,7 +897,8 @@ void FilterUtils::applyChanges(const ApplyChanges &changes) {
 	}
 
 	if (!changes.peersToBeResolved.empty()) {
-		ResolveFilterBackupPeers(changes.peersToBeResolved);
+		ResolveFilterBackupPeers(session,
+			std::make_shared<const std::vector<QString>>(changes.peersToBeResolved));
 	}
 
 	FiltersCacheController::rebuildCache();

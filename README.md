@@ -16,7 +16,7 @@
 
 ## ✨ Features
 
-- 🧩 **JellyPlugins v2:** Write TypeScript or JavaScript plugins with scheduled actions, local storage and per-plugin access rules. [SDK and examples](jellyplugins/README.md) · [Developer documentation](https://jellygram.gitbook.io/jelly-plugins/).
+- 🧩 **JellyPlugins:** Write TypeScript or JavaScript plugins with scheduled actions, local storage and per-plugin access rules. [SDK and examples](jellyplugins/README.md) · [Developer documentation](https://jellygram.gitbook.io/jelly-plugins/).
 - 👻 **Flexible Ghost Mode:** Granular control over read receipts, typing status, online packets, and scheduled messages.
 - **Search and chat history:** Filter by sender, date and media type, browse oldest first and collapse repeated messages.
 - **Local archive:** Review deleted messages and earlier edits, including available article content. Media references do not guarantee offline copies.

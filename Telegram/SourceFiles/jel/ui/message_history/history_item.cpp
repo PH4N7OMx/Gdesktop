@@ -25,6 +25,7 @@
 #include "ui/text/text_utilities.h"
 
 #include <array>
+#include <utility>
 
 namespace MessageHistory {
 namespace {
@@ -72,12 +73,15 @@ OwnedItem::OwnedItem(
 }
 
 OwnedItem::OwnedItem(OwnedItem &&other)
-	: _data(base::take(other._data)), _view(base::take(other._view)) {
+: _data(base::take(other._data))
+, _view(base::take(other._view))
+, _sentDate(other._sentDate) {
 }
 
 OwnedItem &OwnedItem::operator=(OwnedItem &&other) {
-	_data = base::take(other._data);
-	_view = base::take(other._view);
+	std::swap(_data, other._data);
+	std::swap(_view, other._view);
+	std::swap(_sentDate, other._sentDate);
 	return *this;
 }
 

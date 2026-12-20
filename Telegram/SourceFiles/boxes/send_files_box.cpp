@@ -83,7 +83,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // GummyGram includes
 #include "jel/jel_settings.h"
 #include "base/unixtime.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/features/ghost/ghost_actions.h"
 #include <QApplication>
 #include <QBuffer>
 #include <QDrag>

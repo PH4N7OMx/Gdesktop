@@ -39,7 +39,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/item_text_options.h" // Ui::ItemTextOptions.
 
 // GummyGram includes
-#include "jel/utils/telegram_helpers.h"
+#include "jel/features/forward/message_content.h"
+#include "jel/features/ghost/ghost_actions.h"
+#include "jel/features/local_premium/emoji.h"
 
 
 namespace Api {
@@ -1356,14 +1358,14 @@ void AddConfirmedLocalPlaceholder(const ConfirmedLocalFile &local) {
 		&& IsClientMsgId(histories.convertTopicReplyToId(history, rootId));
 }
 
-[[nodiscard]] bool FlushPreparedMusicBatch(
+[[nodiscard]] bool FlushPreparedBatch(
 		not_null<Main::Session*> session,
 		const std::shared_ptr<FilePrepareResult> &sample) {
 	const auto album = sample->album.lock();
-	if (!album || !album->preparedMusicBatching()) {
+	if (!album || !album->prepareTogether()) {
 		return false;
 	}
-	auto files = album->takePreparedMusic();
+	auto files = album->takePreparedBatch();
 	if (files.empty()) {
 		return false;
 	} else if (TargetsDiscardedTopic(session, files.front())) {
@@ -1384,6 +1386,9 @@ void AddConfirmedLocalPlaceholder(const ConfirmedLocalFile &local) {
 
 	auto notifyHistory = false;
 	for (const auto &local : locals) {
+		if (local.file->to.localReady) {
+			local.file->to.localReady(local.newId);
+		}
 		session->api().sendAction(local.action);
 		AddConfirmedLocalPlaceholder(local);
 		notifyHistory = notifyHistory
@@ -1421,8 +1426,13 @@ void SendConfirmedFile(
 			return;
 		}
 	}
-	if (FlushPreparedMusicBatch(session, file)
-		|| TargetsDiscardedTopic(session, file)) {
+	if (FlushPreparedBatch(session, file)) {
+		return;
+	}
+	if (TargetsDiscardedTopic(session, file)) {
+		if (file->to.localReady) {
+			file->to.localReady({});
+		}
 		return;
 	}
 
@@ -1433,6 +1443,9 @@ void SendConfirmedFile(
 		std::min(
 			history->peer->starsPerMessageChecked(),
 			file->to.options.starsApproved));
+	if (file->to.localReady) {
+		file->to.localReady(local.newId);
+	}
 	session->uploader().upload(local.newId, file);
 	session->api().sendAction(local.action);
 	AddConfirmedLocalPlaceholder(local);

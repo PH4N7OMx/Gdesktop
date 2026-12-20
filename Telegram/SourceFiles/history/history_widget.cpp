@@ -238,7 +238,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "jel/jel_settings.h"
 #include "jel/features/filters/filters_cache_controller.h"
 #include "jel/features/filters/filters_controller.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "jel/ui/peer_badges.h"
+#include "jel/utils/peer_lookup.h"
 #include "jel/features/message_shot/message_shot.h"
 #include "jel/features/forward/jel_forward.h"
 #include "boxes/abstract_box.h"
@@ -9043,6 +9045,10 @@ int HistoryWidget::countAutomaticScrollTop() {
 }
 
 Data::SendError HistoryWidget::computeSendRestriction() const {
+	if (_peer && JelForward::isForwarding(session(), _peer->id)) {
+		const auto [status, progress] = JelForward::stateName(session(), _peer->id);
+		return Data::SendError(status + '\n' + progress);
+	}
 	if (!_canSendMessages
 		&& _peer->amMonoforumAdmin()
 		&& !_peer->asChannel()->monoforumDisabled()) {
@@ -9064,7 +9070,7 @@ void HistoryWidget::updateSendRestriction() {
 		return;
 	}
 	_sendRestrictionKey = restriction.text;
-	if (JelForward::isForwarding(_peer->id)) {
+	if (_peer && JelForward::isForwarding(session(), _peer->id)) {
 		_sendRestriction = JelForwardWriteRestriction(this, _peer->id, session());
 	} else if (!restriction) {
 		_sendRestriction = nullptr;
@@ -11590,12 +11596,14 @@ bool HistoryWidget::updateCanSendMessage() {
 	const auto onlyReplies = _peer->amMonoforumAdmin();
 	const auto restrictedOnlyReplies = onlyReplies
 		&& (!_replyTo.messageId || _replyTo.messageId.peer != _peer->id);
-	const auto newCanSendMessages = restrictedOnlyReplies
+	const auto restricted = restrictedOnlyReplies
+		|| JelForward::isForwarding(session(), _peer->id);
+	const auto newCanSendMessages = restricted
 		? false
 		: topic
 		? Data::CanSendAnyOf(topic, allWithoutPolls)
 		: Data::CanSendAnyOf(_peer, allWithoutPolls);
-	const auto newCanSendTexts = restrictedOnlyReplies
+	const auto newCanSendTexts = restricted
 		? false
 		: topic
 		? Data::CanSend(topic, ChatRestriction::SendOther)

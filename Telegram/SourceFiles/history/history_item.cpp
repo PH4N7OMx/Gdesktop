@@ -97,7 +97,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "jel/jel_settings.h"
 #include "jel/features/filters/filters_controller.h"
 #include "jel/features/message_shot/message_shot.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "jel/data/message_deletion.h"
+#include "jel/features/local_premium/emoji.h"
+#include "jel/utils/message_text.h"
 #include "ui/emoji_config.h"
 
 

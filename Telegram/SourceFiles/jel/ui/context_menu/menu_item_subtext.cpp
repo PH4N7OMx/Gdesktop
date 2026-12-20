@@ -9,7 +9,7 @@
 #include "mainwindow.h"
 #include "qguiapplication.h"
 #include "jel/data/entities.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
 #include "base/unixtime.h"
 #include "data/data_user.h"
 #include "lang/lang_keys.h"

@@ -10,7 +10,7 @@
 #include "jel/jel_settings.h"
 #include "jel/ui/boxes/theme_selector_box.h"
 #include "jel/ui/components/image_view.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
 #include "boxes/abstract_box.h"
 #include "data/data_chat.h"
 #include "data/data_channel.h"
@@ -26,12 +26,14 @@
 #include "styles/style_layers.h"
 #include "styles/style_settings.h"
 #include "ui/vertical_list.h"
+#include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
 #include "ui/wrap/vertical_layout.h"
 
 #include <memory>
 #include <QFileDialog>
 #include <QGuiApplication>
+#include <QtCore/QSaveFile>
 
 MessageShotBox::MessageShotBox(
 	QWidget *parent,
@@ -46,19 +48,11 @@ void MessageShotBox::prepare() {
 void MessageShotBox::setupContent() {
 	_selectedPalette = std::make_shared<style::palette>();
 	*_selectedPalette = *_config.st;
-	JelFeatures::MessageShot::setPersistedPalette(_selectedPalette);
 
 	JelFeatures::MessageShot::ensureChatThemesRefreshed();
 
 	using namespace Settings;
-	const auto savedSimpleQuotesAndReplies = JelSettings::getInstance().simpleQuotesAndReplies();
 	auto &shotSettings = JelSettings::getInstance().messageShotSettings();
-	shotSettings.clearTheme();
-	shotSettings.setShowDate(true);
-	shotSettings.setShowReactions(true);
-	shotSettings.setRevealSpoilers(false);
-
-	JelFeatures::MessageShot::setShotConfig(_config);
 
 	setTitle(rpl::single(tr::jel_MessageShotTopBarText(tr::now)));
 
@@ -192,9 +186,9 @@ void MessageShotBox::setupContent() {
 		}
 	}
 
-	const auto firstPreviewLatch = std::make_shared<TimedCountDownLatch>(1);
-	const auto generation = content->lifetime().make_state<int>(0);
+	const auto generation = std::make_shared<int>(0);
 	const auto weak = base::make_weak(this);
+	const auto themeLoad = content->lifetime().make_state<rpl::lifetime>();
 
 	const auto updatePreview = [=]
 	{
@@ -208,10 +202,8 @@ void MessageShotBox::setupContent() {
 			if (final || imageView->getImage().isNull()) {
 				imageView->setImage(image);
 			}
-			firstPreviewLatch->countDown();
 		});
 	};
-
 
 	auto selectedTheme =
 		content->lifetime().make_state<rpl::variable<QString>>(
@@ -231,6 +223,7 @@ void MessageShotBox::setupContent() {
 			box->paletteSelected() | rpl::on_next(
 				[=](const style::palette &palette) mutable
 				{
+					themeLoad->destroy();
 					_selectedPalette->reset();
 					_selectedPalette->load(palette.save());
 
@@ -345,9 +338,8 @@ void MessageShotBox::setupContent() {
 			{
 				auto &currentSettings = JelSettings::getInstance();
 				currentSettings.messageShotSettings().setShowColorfulReplies(enabled);
-				currentSettings.setSimpleQuotesAndReplies(!enabled);
 
-				_config.st = std::make_shared<Ui::ChatStyle>(_config.st.get());
+				_config.st = std::make_shared<Ui::ChatStyle>(_selectedPalette.get());
 				updatePreview();
 			},
 			content->lifetime());
@@ -382,8 +374,15 @@ void MessageShotBox::setupContent() {
 					  QString(),
 					  "*.png");
 
-				  if (!path.isEmpty()) {
-					  image.save(path);
+				  if (!weak || path.isEmpty()) {
+					  return;
+				  }
+				  auto output = QSaveFile(path);
+				  if (!output.open(QIODevice::WriteOnly)
+					  || !image.save(&output, "PNG")
+					  || !output.commit()) {
+					  Ui::Toast::Show(tr::jel_MessageShotSaveFailed(tr::now));
+					  return;
 				  }
 
 			  	  _tookShot = true;
@@ -392,14 +391,32 @@ void MessageShotBox::setupContent() {
 	addButton(tr::jel_MessageShotCopy(),
 			  [=]
 			  {
-				  QGuiApplication::clipboard()->setImage(imageView->getImage());
+				  const auto image = imageView->getImage();
+				  if (image.isNull()) {
+					  return;
+				  }
+				  QGuiApplication::clipboard()->setImage(image);
 
 			  	  _tookShot = true;
 				  closeBox();
 			  });
 
-	updatePreview();
-	firstPreviewLatch->await(std::chrono::seconds(1));
+	const auto applyTheme = [=] {
+		if (weak) {
+			_config.st = std::make_shared<Ui::ChatStyle>(_selectedPalette.get());
+			updatePreview();
+		}
+	};
+	using Result = JelFeatures::MessageShot::SavedThemeApplyResult;
+	const auto theme = JelFeatures::MessageShot::applySavedThemePalette(
+		_selectedPalette, applyTheme);
+	if (theme != Result::AppliedSync) {
+		updatePreview();
+		if (theme == Result::AwaitingAsync) {
+			JelFeatures::MessageShot::subscribeToCloudThemeLoad(
+				*themeLoad, _selectedPalette, applyTheme);
+		}
+	}
 
 	const auto boxWidth = imageView->getImage().width() / style::DevicePixelRatio() + (st::boxPadding.left() + st::boxPadding.right()) * 4;
 
@@ -408,9 +425,7 @@ void MessageShotBox::setupContent() {
 		{
 			JelFeatures::MessageShot::resetCustomSelected();
 			JelFeatures::MessageShot::resetDefaultSelected();
-			JelFeatures::MessageShot::resetShotConfig();
-
-			JelSettings::getInstance().setSimpleQuotesAndReplies(savedSimpleQuotesAndReplies);
+			themeLoad->destroy();
 		},
 		content->lifetime());
 

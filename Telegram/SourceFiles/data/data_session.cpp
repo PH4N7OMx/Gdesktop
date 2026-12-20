@@ -101,7 +101,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "jel/jel_settings.h"
 #include "jel/data/messages_storage.h"
 #include "jel/features/filters/filters_controller.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "dialogs/dialogs_main_list.h"
+#include "jel/data/message_deletion.h"
 
 #include <QtCore/QMimeData>
 

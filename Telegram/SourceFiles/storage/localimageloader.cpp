@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_sending.h"
 #include "api/api_text_entities.h"
+#include "apiwrap.h"
 #include "base/random.h"
 #include "base/unixtime.h"
 #include "boxes/abstract_box.h"
@@ -45,7 +46,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QImageWriter>
 
 // GummyGram includes
-#include "jel/utils/telegram_helpers.h"
+#include "jel/features/local_premium/emoji.h"
 
 
 namespace {
@@ -373,28 +374,28 @@ void TaskQueueWorker::onTaskAdded() {
 SendingAlbum::SendingAlbum() : groupId(base::RandomValue<uint64>()) {
 }
 
-bool SendingAlbum::preparedMusicBatching() const {
+bool SendingAlbum::prepareTogether() const {
 	return musicPreparedBatching;
 }
 
-bool SendingAlbum::preparedMusicReady() const {
-	return preparedMusicBatching()
+bool SendingAlbum::preparedBatchReady() const {
+	return prepareTogether()
 		&& !items.empty()
 		&& ranges::all_of(items, [](const Item &item) {
 			return item.prepared != nullptr;
 		});
 }
 
-std::shared_ptr<FilePrepareResult> SendingAlbum::preparedMusicSample() const {
+std::shared_ptr<FilePrepareResult> SendingAlbum::preparedSample() const {
 	const auto it = ranges::find_if(items, [](const Item &item) {
 		return item.prepared != nullptr;
 	});
 	return (it == end(items)) ? nullptr : it->prepared;
 }
 
-std::vector<std::shared_ptr<FilePrepareResult>> SendingAlbum::takePreparedMusic() {
+std::vector<std::shared_ptr<FilePrepareResult>> SendingAlbum::takePreparedBatch() {
 	auto result = std::vector<std::shared_ptr<FilePrepareResult>>();
-	if (!preparedMusicReady()) {
+	if (!preparedBatchReady()) {
 		return result;
 	}
 	result.reserve(items.size());
@@ -1303,6 +1304,10 @@ void FileLoadTask::finish() {
 	if (!session) {
 		return;
 	}
+	if (_to.cancelled && _to.cancelled()) {
+		removeFromAlbum();
+		return;
+	}
 	const auto premium = session->user()->isPremium();
 	if (!_result || !_result->filesize || _result->filesize < 0) {
 		Ui::show(
@@ -1319,12 +1324,12 @@ void FileLoadTask::finish() {
 			Box(FileSizeLimitBox, session, _result->filesize, nullptr),
 			Ui::LayerOption::KeepOther);
 		removeFromAlbum();
-	} else if (_album && _album->preparedMusicBatching()) {
+	} else if (_album && _album->prepareTogether()) {
 		const auto it = ranges::find(_album->items, id(), &SendingAlbum::Item::taskId);
 		Assert(it != _album->items.end());
 
 		it->prepared = _result;
-		if (_album->preparedMusicReady()) {
+		if (_album->preparedBatchReady()) {
 			Api::SendConfirmedFile(session, _result);
 		}
 	} else {
@@ -1349,13 +1354,16 @@ std::unique_ptr<Ui::PreparedFileInformation> FileLoadTask::readMediaInformation(
 }
 
 void FileLoadTask::removeFromAlbum() {
+	const auto session = _session.get();
+	if (_to.localReady) {
+		_to.localReady({});
+	}
 	if (!_album) {
 		return;
 	}
-	const auto session = _session.get();
 	_album->removeTask(id());
-	if (session && _album->preparedMusicReady()) {
-		if (const auto sample = _album->preparedMusicSample()) {
+	if (session && _album->preparedBatchReady()) {
+		if (const auto sample = _album->preparedSample()) {
 			Api::SendConfirmedFile(session, sample);
 		}
 	}

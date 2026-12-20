@@ -125,7 +125,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // GummyGram includes
 #include "jel/ui/utils/jel_profile_values.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/data/entities.h"
+#include "jel/features/registration/registration_date.h"
+#include "jel/utils/media_details.h"
 #include "styles/style_jel_styles.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/text/text_entity.h"

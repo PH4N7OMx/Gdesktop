@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def check_jelly_inputs(telegram, errors):
-    root = telegram.parent / "jellyplugins/v2"
+    root = telegram.parent / "jellyplugins"
     module = (telegram / "cmake/jelly_plugins.cmake").read_text(encoding="utf-8")
     sources = set(re.findall(r'\$\{jelly_root\}/([\w./-]+\.(?:cpp|h|entitlements))', module))
     client = (root / "client/CMakeLists.txt").read_text(encoding="utf-8")

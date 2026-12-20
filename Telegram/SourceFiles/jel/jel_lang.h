@@ -6,8 +6,9 @@
 // Copyright @Radolyn, 2026
 #pragma once
 
+#include <QtCore/QJsonDocument>
+#include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
-#include <QtXml/QDomDocument>
 #include <rpl/lifetime.h>
 
 class JelLanguage : public QObject
@@ -23,10 +24,6 @@ public:
 	void fetchLanguage(const QString &id, const QString &baseId);
 	void applyLanguageJson(QJsonDocument doc);
 
-public Q_SLOTS:
-	void fetchFinished();
-	void fetchError(QNetworkReply::NetworkError e);
-
 private:
 	JelLanguage();
 	~JelLanguage() override = default;
@@ -38,7 +35,6 @@ private:
 
 	QNetworkAccessManager networkManager;
 	QNetworkReply *_chkReply = nullptr;
-	bool needFallback = false;
-	QString _currentLangId;
 	rpl::lifetime _lifetime;
+
 };

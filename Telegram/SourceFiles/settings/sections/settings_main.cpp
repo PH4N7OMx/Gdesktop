@@ -104,7 +104,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "jel/ui/settings/settings_main.h"
 #include <QtGui/QPainter>
 #include "jel/ui/utils/jel_profile_values.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/ui/peer_badges.h"
+#include "jel/utils/peer_lookup.h"
 
 
 namespace Settings {

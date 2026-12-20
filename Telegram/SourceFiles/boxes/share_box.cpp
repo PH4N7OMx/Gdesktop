@@ -2150,43 +2150,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 			&& result.front()->peer()->isSelf()
 			&& history->session().premium();
 
-		// GummyGram-changed
-		const auto dismiss = [=]
-		{
-			if (show->valid()) {
-				show->hideLayer();
-			}
-		};
-
-		if (JelForward::isFullJelForwardNeeded(items.front())) {
-			crl::async([=]{
-				for (const auto thread : result) {
-					JelForward::forwardMessages(
-					&history->owner().session(),
-					Api::SendAction(thread, options),
-					false,
-					Data::ResolvedForwardDraft(items, forwardOptions));
-				}
-			});
-
-			dismiss();
-			return;
-		} else if (JelForward::isJelForwardNeeded(items)) {
-			crl::async([=]
-			{
-				for (const auto thread : result) {
-					JelForward::intelligentForward(
-						&history->owner().session(),
-						Api::SendAction(thread, options),
-						Data::ResolvedForwardDraft(items, forwardOptions));
-				}
-			});
-
-			dismiss();
-			return;
-		}
-		// GummyGram-changed
-
+		const auto jelForwarding = JelForward::isJelForwardNeeded(items);
 		for (const auto &thread : result) {
 			const auto peer = thread->peer();
 			const auto threadHistory = thread->owningHistory();
@@ -2204,6 +2168,14 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 				return thread;
 			}();
 
+			if (jelForwarding) {
+				JelForward::forwardMessages(
+					&history->session(),
+					Api::SendAction(effectiveThread, options),
+					Data::ResolvedForwardDraft(items, forwardOptions),
+					comment);
+				continue;
+			}
 			if (!comment.text.isEmpty()) {
 				auto message = Api::MessageToSend(
 					Api::SendAction(effectiveThread, options));
@@ -2351,6 +2323,12 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 						requestFail(error, requestKey);
 					});
 			}
+		}
+		if (jelForwarding) {
+			if (show->valid()) {
+				show->hideLayer();
+			}
+			return;
 		}
 		if (state->requests.empty()) {
 			if (show->valid()) {
@@ -2504,6 +2482,9 @@ void FastShareMessageToSelf(
 	const auto self = show->session().user();
 	auto &owner = self->owner();
 	const auto items = owner.idsToItems(owner.itemOrItsGroup(item));
+	if (items.empty()) {
+		return;
+	}
 	const auto donePhraseArgs = ChatHelpers::ForwardedMessagePhraseArgs{
 		.toCount = 1,
 		.singleMessage = (items.size() == 1),

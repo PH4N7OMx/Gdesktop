@@ -40,7 +40,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "jel/jel_settings.h"
 #include "jel/jel_worker.h"
 #include "jel/data/messages_storage.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "jel/features/ghost/ghost_actions.h"
+#include "jel/features/local_premium/emoji.h"
+#include "jel/utils/link_preview.h"
 
 
 namespace Data {
@@ -1086,13 +1089,15 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 				_owner->session().ephemeralMessages().deleteMessage(item);
 				continue;
 			}
-			remove.push_back(item);
 			if (item->isDeleted()) {
-				JelMessages::removeDeletedMessage(item);
+				if (!JelMessages::removeDeletedMessage(item)) {
+					continue;
+				}
 			} else if (item->isRegular()) {
 				history->rememberDeletedMessage(itemId.msg);
 				idsByPeer[history].push_back(MTP_int(itemId.msg));
 			}
+			remove.push_back(item);
 		}
 	}
 

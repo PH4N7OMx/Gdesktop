@@ -24,7 +24,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 // GummyGram includes
-#include "jel/features/forward/jel_forward.h"
 
 
 namespace {
@@ -236,9 +235,6 @@ bool CanSendAnyOf(
 		not_null<const PeerData*> peer,
 		ChatRestrictions rights,
 		bool forbidInForums) {
-	if (JelForward::isForwarding(peer->id)) {
-		return false;
-	}
 	if (peer->session().frozen()
 		&& !peer->isFreezeAppealChat()) {
 		return false;
@@ -300,11 +296,6 @@ bool CanSendAnyOf(
 SendError RestrictionError(
 		not_null<PeerData*> peer,
 		ChatRestriction restriction) {
-	if (JelForward::isForwarding(peer->id)) {
-		return SendError({
-			.text = JelForward::stateName(peer->id).first + "\n" + JelForward::stateName(peer->id).second,
-		});
-	}
 	using Flag = ChatRestriction;
 	if (peer->session().frozen()
 		&& !peer->isFreezeAppealChat()) {

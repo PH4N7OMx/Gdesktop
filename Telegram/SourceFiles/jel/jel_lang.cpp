@@ -6,7 +6,6 @@
 // Copyright @Radolyn, 2026
 #include "jel/jel_lang.h"
 
-#include "qjsondocument.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "lang/lang_instance.h"
@@ -14,6 +13,10 @@
 
 #include <QDir>
 #include <QFile>
+#include <QtCore/QJsonObject>
+#include <QtCore/QSaveFile>
+#include <QtNetwork/QNetworkProxy>
+#include <map>
 
 // hard-coded languages
 std::map<QString, QString> langMapping = {
@@ -44,7 +47,7 @@ void JelLanguage::init() {
 		) | rpl::on_next([] {
 			const auto id = Lang::GetInstance().id();
 			const auto baseId = Lang::GetInstance().baseId();
-			if (!id.isEmpty() && instance) {
+			if (instance) {
 				instance->loadCachedLanguage();
 				instance->fetchLanguage(id, baseId);
 			}
@@ -85,6 +88,12 @@ void JelLanguage::loadCachedLanguage() {
 		{ u"jel_TranslatorHeader"_q, u"Перевод"_q },
 		{ u"jel_JellyConfiguration"_q, u"Настройки плагина"_q },
 		{ u"jel_JellyDisabled"_q, u"Выключен"_q },
+		{ u"jel_ClearDeletedMessagesFailed"_q, u"Не удалось очистить удалённые сообщения. Повторите попытку."_q },
+		{ u"jel_MessageShotSaveFailed"_q, u"Не удалось сохранить снимок. Выберите другую папку и повторите попытку."_q },
+		{ u"jel_SettingsSaveFailed"_q, u"Настройки изменены для текущего сеанса, но сохранить их не удалось."_q },
+		{ u"jel_JelForwardIncomplete"_q, u"Пересылка не завершена. Подтверждено сообщений: {count1} из {count2}."_q },
+		{ u"jel_JoinDateSelfInChat"_q, u"Вы вступили в {item1} {item2}."_q },
+		{ u"jel_JoinDateUserInChat"_q, u"{item1} вступил(а) в {item2} {item3}."_q },
 		{ u"jel_JellyDocumentation"_q, u"Документация JellyPlugins"_q },
 		{ u"jel_JellyEmpty"_q, u"Плагинов пока нет. Выбери файл .jelly для установки."_q },
 		{ u"jel_JellyEnable"_q, u"Включить"_q },
@@ -92,68 +101,68 @@ void JelLanguage::loadCachedLanguage() {
 		{ u"jel_JellyInstallNotice"_q, u"Установка не запускает плагин. Обновление выключит его и сбросит права доступа."_q },
 		{ u"jel_JellyInvalidPackage"_q, u"Не удалось прочитать пакет плагина (максимум 1 МиБ)."_q },
 		{ u"jel_JellyLog"_q, u"Журнал действий"_q },
-		{ u"jel_JellyPlugins"_q, u"Плагины"_q },
+		{ u"jel_JellyPlugins"_q, u"JellyPlugins"_q },
 		{ u"jel_JellyRemove"_q, u"Удалить плагин"_q },
 		{ u"jel_JellyRunning"_q, u"Работает"_q },
 		{ u"jel_JellyStopAll"_q, u"Остановить все плагины"_q },
-		{ u"jel_JellyV2Account"_q, u"Аккаунт: "_q },
-		{ u"jel_JellyV2Activating"_q, u"Активируется"_q },
-		{ u"jel_JellyV2Affected"_q, u"Плагинов с общим режимом в этом аккаунте: "_q },
-		{ u"jel_JellyV2Allow"_q, u"Разрешить"_q },
-		{ u"jel_JellyV2AppOpen"_q, u"Плагины работают, пока открыт GummyGram."_q },
-		{ u"jel_JellyV2ClearRules"_q, u"Удалить все правила доступа"_q },
-		{ u"jel_JellyV2Deny"_q, u"Запретить"_q },
-		{ u"jel_JellyV2Disable"_q, u"Выключить"_q },
-		{ u"jel_JellyV2Failed"_q, u"Остановлен с ошибкой"_q },
-		{ u"jel_JellyV2FullNotice"_q, u"Разрешить отправку текста и чтение истории чатов без подтверждения? Сохранённые запреты останутся в силе."_q },
-		{ u"jel_JellyV2FuturePlugins"_q, u"Новые плагины с общим режимом получат этот доступ после включения."_q },
-		{ u"jel_JellyV2GlobalMode"_q, u"Общий режим доступа"_q },
-		{ u"jel_JellyV2GlobalNotice"_q, u"Для всех аккаунтов. Отдельные настройки плагина имеют приоритет."_q },
-		{ u"jel_JellyV2LocalPackage"_q, u"Автор не проверен"_q },
-		{ u"jel_JellyV2Declared"_q, u"Заявлено плагином"_q },
-		{ u"jel_JellyV2DeclaredNotice"_q, u"Это описание плагина, а не список разрешений. Доступ определяют выбранный режим и сохранённые правила."_q },
-		{ u"jel_JellyV2NoCapabilities"_q, u"Возможности не указаны"_q },
-		{ u"jel_JellyV2Send"_q, u"Отправка текстовых сообщений"_q },
-		{ u"jel_JellyV2Read"_q, u"Чтение истории чатов"_q },
-		{ u"jel_JellyV2Storage"_q, u"Локальное хранение данных плагина"_q },
-		{ u"jel_JellyV2Schedule"_q, u"Выполнение действий по расписанию"_q },
-		{ u"jel_JellyV2Effective"_q, u"Фактический доступ: "_q },
-		{ u"jel_JellyV2Installed"_q, u"Уже установлен: "_q },
-		{ u"jel_JellyV2SamePackage"_q, u"Эта версия плагина уже установлена."_q },
-		{ u"jel_JellyV2Replace"_q, u"Заменить плагин"_q },
-		{ u"jel_JellyV2PackageChanged"_q, u"Установленный плагин изменился. Откройте его карточку заново."_q },
-		{ u"jel_JellyV2InheritedFull"_q, u"Плагин наследует полный доступ. После включения он сможет читать историю чатов и отправлять сообщения без подтверждения."_q },
-		{ u"jel_JellyV2InvalidSettings"_q, u"Введите корректный объект JSON."_q },
-		{ u"jel_JellyV2ChatId"_q, u"ID чата: "_q },
-		{ u"jel_JellyV2ModeAsk"_q, u"Всегда спрашивать"_q },
-		{ u"jel_JellyV2ModeFull"_q, u"Полный доступ"_q },
-		{ u"jel_JellyV2ModeInherit"_q, u"Как в общих настройках"_q },
-		{ u"jel_JellyV2ModeNotice"_q, u"Сохранённые запреты действуют во всех режимах."_q },
-		{ u"jel_JellyV2ModeRemember"_q, u"По сохранённым правилам"_q },
-		{ u"jel_JellyV2NeedsApproval"_q, u"Нужно подтверждение: Плагины → Ожидающие действия."_q },
-		{ u"jel_JellyV2NextRun"_q, u"Следующий запуск: "_q },
-		{ u"jel_JellyV2NoPending"_q, u"Нет действий, требующих подтверждения."_q },
-		{ u"jel_JellyV2NoPreview"_q, u"Предпросмотр ссылок отключён"_q },
-		{ u"jel_JellyV2NoRules"_q, u"Сохранённых правил нет. Действует выбранный режим доступа."_q },
-		{ u"jel_JellyV2Notify"_q, u"Обычные настройки уведомлений"_q },
-		{ u"jel_JellyV2Pending"_q, u"Ожидающие действия"_q },
-		{ u"jel_JellyV2PluginMode"_q, u"Доступ плагина"_q },
-		{ u"jel_JellyV2ReadHistory"_q, u"Прочитать историю чата. Максимум сообщений: "_q },
-		{ u"jel_JellyV2RememberChat"_q, u"Разрешить любой текст в этом чате с теми же уведомлениями"_q },
-		{ u"jel_JellyV2RememberExact"_q, u"Запомнить решение для этого действия"_q },
-		{ u"jel_JellyV2RememberNotice"_q, u"Сохранённое разрешение при необходимости включает режим правил. При закрытии окна запрос остаётся в ожидании."_q },
-		{ u"jel_JellyV2RemoveData"_q, u"Также удалить настройки и данные. Права доступа удаляются всегда."_q },
-		{ u"jel_JellyV2RequestedBy"_q, u"Плагин: "_q },
-		{ u"jel_JellyV2ReviewAction"_q, u"Подтверждение действия"_q },
-		{ u"jel_JellyV2Rollback"_q, u"Вернуть предыдущую версию"_q },
-		{ u"jel_JellyV2RollbackNotice"_q, u"Вернуть предыдущую версию и её данные? Права доступа сбросятся. Плагин нужно будет включить заново."_q },
-		{ u"jel_JellyV2Rules"_q, u"Правила доступа"_q },
-		{ u"jel_JellyV2SendText"_q, u"Отправить этот текст:"_q },
-		{ u"jel_JellyV2SettingsNotice"_q, u"Настройки в JSON. Сохранение перезапустит включённый плагин."_q },
-		{ u"jel_JellyV2Silent"_q, u"Отправить без уведомления"_q },
-		{ u"jel_JellyV2Starting"_q, u"Запускается"_q },
-		{ u"jel_JellyV2Stopping"_q, u"Останавливается"_q },
-		{ u"jel_JellyV2Waiting"_q, u"Ожидает подтверждения"_q },
+		{ u"jel_JellyAccount"_q, u"Аккаунт: "_q },
+		{ u"jel_JellyActivating"_q, u"Активируется"_q },
+		{ u"jel_JellyAffected"_q, u"Плагинов с общим режимом в этом аккаунте: "_q },
+		{ u"jel_JellyAllow"_q, u"Разрешить"_q },
+		{ u"jel_JellyAppOpen"_q, u"Плагины работают, пока открыт GummyGram."_q },
+		{ u"jel_JellyClearRules"_q, u"Удалить все правила доступа"_q },
+		{ u"jel_JellyDeny"_q, u"Запретить"_q },
+		{ u"jel_JellyDisable"_q, u"Выключить"_q },
+		{ u"jel_JellyFailed"_q, u"Остановлен с ошибкой"_q },
+		{ u"jel_JellyFullNotice"_q, u"Разрешить отправку текста и чтение истории чатов без подтверждения? Сохранённые запреты останутся в силе."_q },
+		{ u"jel_JellyFuturePlugins"_q, u"Новые плагины с общим режимом получат этот доступ после включения."_q },
+		{ u"jel_JellyGlobalMode"_q, u"Общий режим доступа"_q },
+		{ u"jel_JellyGlobalNotice"_q, u"Для всех аккаунтов. Отдельные настройки плагина имеют приоритет."_q },
+		{ u"jel_JellyLocalPackage"_q, u"Автор не проверен"_q },
+		{ u"jel_JellyDeclared"_q, u"Заявлено плагином"_q },
+		{ u"jel_JellyDeclaredNotice"_q, u"Это описание плагина, а не список разрешений. Доступ определяют выбранный режим и сохранённые правила."_q },
+		{ u"jel_JellyNoCapabilities"_q, u"Возможности не указаны"_q },
+		{ u"jel_JellySend"_q, u"Отправка текстовых сообщений"_q },
+		{ u"jel_JellyRead"_q, u"Чтение истории чатов"_q },
+		{ u"jel_JellyStorage"_q, u"Локальное хранение данных плагина"_q },
+		{ u"jel_JellySchedule"_q, u"Выполнение действий по расписанию"_q },
+		{ u"jel_JellyEffective"_q, u"Фактический доступ: "_q },
+		{ u"jel_JellyInstalled"_q, u"Уже установлен: "_q },
+		{ u"jel_JellySamePackage"_q, u"Эта версия плагина уже установлена."_q },
+		{ u"jel_JellyReplace"_q, u"Заменить плагин"_q },
+		{ u"jel_JellyPackageChanged"_q, u"Установленный плагин изменился. Откройте его карточку заново."_q },
+		{ u"jel_JellyInheritedFull"_q, u"Плагин наследует полный доступ. После включения он сможет читать историю чатов и отправлять сообщения без подтверждения."_q },
+		{ u"jel_JellyInvalidSettings"_q, u"Введите корректный объект JSON."_q },
+		{ u"jel_JellyChatId"_q, u"ID чата: "_q },
+		{ u"jel_JellyModeAsk"_q, u"Всегда спрашивать"_q },
+		{ u"jel_JellyModeFull"_q, u"Полный доступ"_q },
+		{ u"jel_JellyModeInherit"_q, u"Как в общих настройках"_q },
+		{ u"jel_JellyModeNotice"_q, u"Сохранённые запреты действуют во всех режимах."_q },
+		{ u"jel_JellyModeRemember"_q, u"По сохранённым правилам"_q },
+		{ u"jel_JellyNeedsApproval"_q, u"Нужно подтверждение: JellyPlugins → Ожидающие действия."_q },
+		{ u"jel_JellyNextRun"_q, u"Следующий запуск: "_q },
+		{ u"jel_JellyNoPending"_q, u"Нет действий, требующих подтверждения."_q },
+		{ u"jel_JellyNoPreview"_q, u"Предпросмотр ссылок отключён"_q },
+		{ u"jel_JellyNoRules"_q, u"Сохранённых правил нет. Действует выбранный режим доступа."_q },
+		{ u"jel_JellyNotify"_q, u"Обычные настройки уведомлений"_q },
+		{ u"jel_JellyPending"_q, u"Ожидающие действия"_q },
+		{ u"jel_JellyPluginMode"_q, u"Доступ плагина"_q },
+		{ u"jel_JellyReadHistory"_q, u"Прочитать историю чата. Максимум сообщений: "_q },
+		{ u"jel_JellyRememberChat"_q, u"Разрешить любой текст в этом чате с теми же уведомлениями"_q },
+		{ u"jel_JellyRememberExact"_q, u"Запомнить решение для этого действия"_q },
+		{ u"jel_JellyRememberNotice"_q, u"Сохранённое разрешение при необходимости включает режим правил. При закрытии окна запрос остаётся в ожидании."_q },
+		{ u"jel_JellyRemoveData"_q, u"Также удалить настройки и данные. Права доступа удаляются всегда."_q },
+		{ u"jel_JellyRequestedBy"_q, u"Плагин: "_q },
+		{ u"jel_JellyReviewAction"_q, u"Подтверждение действия"_q },
+		{ u"jel_JellyRollback"_q, u"Вернуть предыдущую версию"_q },
+		{ u"jel_JellyRollbackNotice"_q, u"Вернуть предыдущую версию и её данные? Права доступа сбросятся. Плагин нужно будет включить заново."_q },
+		{ u"jel_JellyRules"_q, u"Правила доступа"_q },
+		{ u"jel_JellySendText"_q, u"Отправить этот текст:"_q },
+		{ u"jel_JellySettingsNotice"_q, u"Настройки в JSON. Сохранение перезапустит включённый плагин."_q },
+		{ u"jel_JellySilent"_q, u"Отправить без уведомления"_q },
+		{ u"jel_JellyStarting"_q, u"Запускается"_q },
+		{ u"jel_JellyStopping"_q, u"Останавливается"_q },
+		{ u"jel_JellyWaiting"_q, u"Ожидает подтверждения"_q },
 		{ u"jel_JellyViewCode"_q, u"Посмотреть код"_q },
 		{ u"jel_CollapseDuplicates"_q, u"Сворачивать повторы (xN)"_q },
 		{ u"jel_CollapseDuplicatesDescription"_q, u"Объединяет подряд идущие одинаковые текстовые сообщения в одно (xN). Нажмите ПКМ по сообщению, чтобы развернуть или свернуть повторы."_q },
@@ -258,25 +267,29 @@ void JelLanguage::saveCachedLanguage(const QByteArray &json, const QString &lang
 	QDir().mkpath(cacheDir);
 
 	const auto cachePath = getCachePath(langId);
-	QFile file(cachePath);
-	if (file.open(QIODevice::WriteOnly)) {
-		file.write(json);
-		file.close();
+	auto file = QSaveFile(cachePath);
+	if (file.open(QIODevice::WriteOnly)
+		&& file.write(json) == json.size()
+		&& file.commit()) {
 		LOG(("Cached GummyGram language: %1").arg(langId));
+	} else {
+		LOG(("Could not cache GummyGram language: %1").arg(langId));
 	}
 }
 
 void JelLanguage::fetchLanguage(const QString &id, const QString &baseId) {
 	if (_chkReply) {
-		_chkReply->disconnect();
+		_chkReply->disconnect(this);
 		_chkReply->abort();
+		_chkReply->deleteLater();
 		_chkReply = nullptr;
 	}
-	needFallback = false;
-
-	auto finalLangPackId = langMapping.contains(id) ? langMapping[id] : id;
-	_currentLangId = finalLangPackId.isEmpty() ? baseId : finalLangPackId;
-
+	const auto target = id.isEmpty() ? baseId : id;
+	const auto language = langMapping.contains(target) ? langMapping.at(target) : target;
+	if (language.isEmpty()) {
+		return;
+	}
+	networkManager.setProxy(QNetworkProxy());
 	if (Core::App().settings().proxy().isEnabled()) {
 		const auto proxy = Core::App().settings().proxy().selected();
 		if (proxy.type == MTP::ProxyData::Type::Socks5 || proxy.type == MTP::ProxyData::Type::Http) {
@@ -285,65 +298,32 @@ void JelLanguage::fetchLanguage(const QString &id, const QString &baseId) {
 		}
 	}
 
-	QUrl url;
-	const auto targetLangId = (!finalLangPackId.isEmpty() && !needFallback)
-		? finalLangPackId
-		: (needFallback ? baseId : finalLangPackId);
-
-	url.setUrl(qsl("https://raw.githubusercontent.com/PH4N7OMx/Languages/main/values/langs/%1/Shared.json").arg(
-		targetLangId));
-
-	QNetworkRequest req(url);
+	const auto url = QUrl(u"https://raw.githubusercontent.com/PH4N7OMx/Languages/main/values/langs/%1/Shared.json"_q.arg(language));
+	auto req = QNetworkRequest(url);
+	req.setTransferTimeout();
 	req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-	_chkReply = networkManager.get(req);
-	connect(_chkReply, SIGNAL(error(QNetworkReply::NetworkError)), this, SLOT(fetchError(QNetworkReply::NetworkError)));
-	connect(_chkReply, SIGNAL(finished()), this, SLOT(fetchFinished()));
-}
-
-void JelLanguage::fetchFinished() {
-	if (!_chkReply) return;
-
-	QString langPackBaseId = Lang::GetInstance().baseId();
-	QString langPackId = Lang::GetInstance().id();
-	auto statusCode = _chkReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-
-	if (statusCode == 404 && !langPackId.isEmpty() && !langPackBaseId.isEmpty() && !needFallback) {
-		LOG(("GummyGram Language not found! Fallback to main language: %1...").arg(langPackBaseId));
-		needFallback = true;
-		_chkReply->disconnect();
-		fetchLanguage("", langPackBaseId);
-	} else {
-		const auto result = _chkReply->readAll().trimmed();
-		QJsonParseError error{};
-		const auto doc = QJsonDocument::fromJson(result, &error);
-		if (error.error == QJsonParseError::NoError) {
-			saveCachedLanguage(result, _currentLangId);
-			applyLanguageJson(doc);
-		} else {
-			LOG(("Incorrect language JSON File."));
+	const auto reply = _chkReply = networkManager.get(req);
+	connect(reply, &QNetworkReply::finished, this, [=] {
+		reply->deleteLater();
+		if (_chkReply != reply) {
+			return;
 		}
-
 		_chkReply = nullptr;
-	}
-}
-
-void JelLanguage::fetchError(QNetworkReply::NetworkError e) {
-	LOG(("Network error: %1").arg(e));
-
-	if (e == QNetworkReply::NetworkError::ContentNotFoundError) {
-		const auto baseId = Lang::GetInstance().baseId();
-		const auto id = Lang::GetInstance().id();
-
-		if (!id.isEmpty() && !baseId.isEmpty() && !needFallback) {
-			LOG(("GummyGram Language not found! Fallback to main language: %1...").arg(baseId));
-			needFallback = true;
-			_chkReply->disconnect();
-			fetchLanguage("", baseId);
-		} else {
-			LOG(("GummyGram Language not found!"));
-			_chkReply = nullptr;
+		if (reply->error() == QNetworkReply::ContentNotFoundError
+			&& !baseId.isEmpty() && baseId != language) {
+			fetchLanguage(baseId, {});
+			return;
 		}
-	}
+		if (reply->error() != QNetworkReply::NoError) {
+			return;
+		}
+		const auto result = reply->readAll().trimmed();
+		const auto doc = QJsonDocument::fromJson(result);
+		if (doc.isObject() && !doc.object().isEmpty()) {
+			saveCachedLanguage(result, language);
+			applyLanguageJson(doc);
+		}
+	});
 }
 
 void JelLanguage::applyLanguageJson(QJsonDocument doc) {
@@ -391,6 +371,7 @@ void JelLanguage::applyLanguageJson(QJsonDocument doc) {
 			val = val.replace(qsl("%1$s"), qsl("{item}"));
 		} else if (val.contains(qsl("%1$s")) && val.contains(qsl("%2$s"))) {
 			val = val.replace(qsl("%1$s"), qsl("{item1}")).replace(qsl("%2$s"), qsl("{item2}"));
+			val.replace(u"%3$s"_q, u"{item3}"_q);
 		}
 
 		Lang::GetInstance().resetValue(key.toUtf8());

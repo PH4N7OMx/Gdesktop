@@ -50,7 +50,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QClipboard>
 
 // GummyGram includes
-#include "jel/utils/telegram_helpers.h"
+#include "jel/features/ghost/ghost_actions.h"
 
 
 namespace Api {

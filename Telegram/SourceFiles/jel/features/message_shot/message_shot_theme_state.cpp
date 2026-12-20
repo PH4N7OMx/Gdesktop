@@ -8,7 +8,8 @@
 
 #include "lang_auto.h"
 #include "jel/jel_settings.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
+#include "base/weak_ptr.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
@@ -32,7 +33,6 @@ rpl::event_stream<> resetCustomSelectedStream;
 rpl::event_stream<Data::CloudTheme> themeChosenStream;
 rpl::event_stream<style::palette> paletteChosenStream;
 
-std::shared_ptr<style::palette> persistedPalette;
 std::unordered_set<uint64> refreshedThemeAccounts;
 
 std::optional<Data::CloudTheme> findCloudThemeById(
@@ -146,7 +146,7 @@ SavedThemeApplyResult tryApplyEmbeddedThemePalette(
 }
 
 void applyCloudThemeAsync(
-		not_null<Window::SessionController*> controller,
+		rpl::lifetime &lifetime,
 		not_null<Main::Session*> session,
 		const Data::CloudTheme &theme,
 		std::shared_ptr<style::palette> palette,
@@ -155,7 +155,7 @@ void applyCloudThemeAsync(
 		return;
 	}
 
-	const auto weak = base::make_weak(controller);
+	const auto weak = base::make_weak(session);
 	const auto document = session->data().document(theme.documentId);
 	const auto documentView = document->createMediaView();
 
@@ -164,7 +164,7 @@ void applyCloudThemeAsync(
 		QString());
 
 	const auto apply = [=] {
-		if (!weak) {
+		if (!weak || JelSettings::getInstance().messageShotSettings().cloudThemeId() != theme.id) {
 			return;
 		}
 
@@ -191,10 +191,10 @@ void applyCloudThemeAsync(
 
 	session->downloaderTaskFinished(
 	) | rpl::filter([=] {
-		return documentView->loaded();
+		return weak && documentView->loaded();
 	}) | rpl::take(1) | rpl::on_next([=] {
 		apply();
-	}, controller->lifetime());
+	}, lifetime);
 }
 
 }
@@ -277,6 +277,7 @@ void ensureChatThemesRefreshed() {
 		return;
 	}
 
+	session->lifetime().add([=] { refreshedThemeAccounts.erase(accountId); });
 	session->data().cloudThemes().refreshChatThemes();
 	session->data().cloudThemes().refresh();
 }
@@ -306,14 +307,6 @@ QString resolveThemeName() {
 		return embeddedThemeDisplayName(type);
 	}
 	return tr::jel_MessageShotThemeDefault(tr::now);
-}
-
-std::shared_ptr<style::palette> getPersistedPalette() {
-	return persistedPalette;
-}
-
-void setPersistedPalette(std::shared_ptr<style::palette> palette) {
-	persistedPalette = std::move(palette);
 }
 
 SavedThemeApplyResult applySavedThemePalette(
@@ -359,7 +352,7 @@ SavedThemeApplyResult applySavedThemePalette(
 }
 
 void subscribeToCloudThemeLoad(
-		not_null<Window::SessionController*> controller,
+		rpl::lifetime &lifetime,
 		std::shared_ptr<style::palette> palette,
 		Fn<void()> onApplied) {
 	const auto &shot = JelSettings::getInstance().messageShotSettings();
@@ -377,9 +370,9 @@ void subscribeToCloudThemeLoad(
 	}
 
 	const auto id = shot.cloudThemeId();
-	const auto weak = base::make_weak(controller);
-	const auto tryApplyFromTheme = [=](const Data::CloudTheme &theme) {
-		applyCloudThemeAsync(controller, session, theme, palette, onApplied);
+	const auto weak = base::make_weak(session);
+	const auto tryApplyFromTheme = [=, &lifetime](const Data::CloudTheme &theme) {
+		applyCloudThemeAsync(lifetime, session, theme, palette, onApplied);
 	};
 
 	if (const auto theme = findCloudThemeById(session, id)) {
@@ -400,9 +393,9 @@ void subscribeToCloudThemeLoad(
 	};
 
 	session->data().cloudThemes().chatThemesUpdated(
-	) | rpl::on_next(tryFind, controller->lifetime());
+	) | rpl::on_next(tryFind, lifetime);
 	session->data().cloudThemes().updated(
-	) | rpl::on_next(tryFind, controller->lifetime());
+	) | rpl::on_next(tryFind, lifetime);
 }
 
 }

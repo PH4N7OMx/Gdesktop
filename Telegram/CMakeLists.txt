@@ -100,7 +100,7 @@ include(cmake/test_wallet_phrase_shares.cmake)
 
 set_target_properties(Telegram PROPERTIES AUTOMOC ON)
 
-add_subdirectory("${CMAKE_SOURCE_DIR}/jellyplugins/v2/client" "${CMAKE_CURRENT_BINARY_DIR}/jelly-client")
+add_subdirectory("${CMAKE_SOURCE_DIR}/jellyplugins/client" "${CMAKE_CURRENT_BINARY_DIR}/jelly-client")
 target_link_libraries(Telegram PRIVATE jelly_client_core)
 
 target_link_libraries(Telegram
@@ -167,6 +167,17 @@ set(gummygram_files
         jel/jel_state.h
         jel/jel_settings.cpp
         jel/jel_settings.h
+        jel/settings/appearance.cpp
+        jel/settings/archive_filters.cpp
+        jel/settings/ghost.cpp
+        jel/settings/ghost.h
+        jel/settings/message_shot.cpp
+        jel/settings/message_shot.h
+        jel/settings/notifications.cpp
+        jel/settings/privacy.cpp
+        jel/settings/serialization.cpp
+        jel/settings/settings_file.cpp
+        jel/settings/settings_file.h
         jel/jel_lang.cpp
         jel/jel_lang.h
         jel/jel_infra.cpp
@@ -177,8 +188,27 @@ set(gummygram_files
         jel/utils/account_info.cpp
         jel/utils/account_info.h
         jel/utils/registration_model.h
-        jel/utils/telegram_helpers.cpp
-        jel/utils/telegram_helpers.h
+        jel/core/timed_count_down_latch.h
+        jel/data/message_deletion.cpp
+        jel/data/message_deletion.h
+        jel/features/forward/message_content.cpp
+        jel/features/forward/message_content.h
+        jel/features/ghost/ghost_actions.cpp
+        jel/features/ghost/ghost_actions.h
+        jel/features/local_premium/emoji.cpp
+        jel/features/local_premium/emoji.h
+        jel/features/registration/registration_date.cpp
+        jel/features/registration/registration_date.h
+        jel/ui/peer_badges.cpp
+        jel/ui/peer_badges.h
+        jel/utils/link_preview.cpp
+        jel/utils/link_preview.h
+        jel/utils/media_details.cpp
+        jel/utils/media_details.h
+        jel/utils/message_text.cpp
+        jel/utils/message_text.h
+        jel/utils/peer_lookup.cpp
+        jel/utils/peer_lookup.h
         jel/utils/windows_utils.cpp
         jel/utils/windows_utils.h
         jel/utils/rc_manager.cpp
@@ -273,6 +303,8 @@ set(gummygram_files
         jel/features/message_shot/message_shot.h
         jel/features/message_shot/message_shot_theme_state.cpp
         jel/features/message_shot/message_shot_theme_state.h
+        jel/features/message_shot/render_options.h
+        jel/features/forward/forward_plan.h
         jel/features/forward/jel_forward.cpp
         jel/features/forward/jel_forward.h
         jel/features/forward/jel_forward_rich.cpp
@@ -299,6 +331,7 @@ set(gummygram_files
         jel/features/filters/filters_utils.h
         jel/data/messages_storage.cpp
         jel/data/messages_storage.h
+        jel/data/article_archive.h
         jel/data/entities.h
         jel/data/jel_database.cpp
         jel/data/jel_database.h

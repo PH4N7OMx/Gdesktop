@@ -148,7 +148,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "jel/features/filters/filters_cache_controller.h"
 #include "jel/ui/context_menu/context_menu.h"
 #include "jel/ui/settings/filters/edit_filter.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "jel/data/message_deletion.h"
 #include "data/data_document_media.h"
 
 

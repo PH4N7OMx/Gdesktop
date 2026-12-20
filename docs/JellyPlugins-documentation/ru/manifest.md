@@ -3,7 +3,7 @@
 ```json
 {
   "id": "jelly.hello",
-  "name": "Hello JellyPlugins v2",
+  "name": "Hello JellyPlugins",
   "version": "2.0.0",
   "apiVersion": 2,
   "capabilities": []

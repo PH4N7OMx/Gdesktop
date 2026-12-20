@@ -120,7 +120,7 @@ permissions:
 
 jobs:
   jellyplugins:
-    uses: ./.github/workflows/jellyplugins-v2.yml
+    uses: ./.github/workflows/jellyplugins.yml
 
 
   version:

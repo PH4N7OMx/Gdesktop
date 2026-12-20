@@ -117,7 +117,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // GummyGram includes
 #include "jel/features/search/search_filters.h"
 #include "jel/ui/jel_userpic.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
 #include "styles/style_jel_icons.h"
 
 

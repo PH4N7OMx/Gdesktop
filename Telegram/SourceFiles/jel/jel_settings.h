@@ -6,8 +6,8 @@
 // Copyright @Radolyn, 2026
 #pragma once
 
-#include "jel/libs/json.hpp"
-#include "jel/libs/json_ext.hpp"
+#include "jel/settings/ghost.h"
+#include "jel/settings/message_shot.h"
 #include "base/timer.h"
 #include "rpl/lifetime.h"
 #include "rpl/producer.h"
@@ -47,213 +47,11 @@ enum class TranslationProvider {
 	Native = 3,
 };
 
-enum class SendWithoutSoundOption {
-	Never = 0,
-	InGhostMode = 1,
-	Always = 2,
-};
-
 struct MentionsSettings {
 	uint64 soundId = 0;
 	int mutedUntil = 0;
 	bool soundNone = false;
 };
-
-NLOHMANN_JSON_SERIALIZE_ENUM(PeerIdDisplay, {
-	{PeerIdDisplay::Hidden, 0},
-	{PeerIdDisplay::TelegramApi, 1},
-	{PeerIdDisplay::BotApi, 2},
-})
-
-NLOHMANN_JSON_SERIALIZE_ENUM(ChannelBottomButton, {
-	{ChannelBottomButton::Hidden, 0},
-	{ChannelBottomButton::MuteUnmute, 1},
-	{ChannelBottomButton::DiscussWithFallback, 2},
-})
-
-NLOHMANN_JSON_SERIALIZE_ENUM(ContextMenuVisibility, {
-	{ContextMenuVisibility::Hidden, 0},
-	{ContextMenuVisibility::Visible, 1},
-	{ContextMenuVisibility::VisibleWithModifier, 2},
-})
-
-NLOHMANN_JSON_SERIALIZE_ENUM(TranslationProvider, {
-	{TranslationProvider::Telegram, "telegram"},
-	{TranslationProvider::Google, "google"},
-	{TranslationProvider::Yandex, "yandex"},
-	{TranslationProvider::Native, "native"},
-})
-
-NLOHMANN_JSON_SERIALIZE_ENUM(SendWithoutSoundOption, {
-	{SendWithoutSoundOption::Never, 0},
-	{SendWithoutSoundOption::InGhostMode, 1},
-	{SendWithoutSoundOption::Always, 2},
-})
-
-class GhostModeAccountSettings {
-public:
-	GhostModeAccountSettings();
-
-	[[nodiscard]] bool sendReadMessages() const {
-		return _sendReadMessages.current() && (!_storyGhost.current() || sendReadMessagesLocked());
-	}
-	[[nodiscard]] bool sendReadStories() const {
-		return _sendReadStories.current() && (!_storyGhost.current() || sendReadStoriesLocked());
-	}
-	[[nodiscard]] bool sendOnlinePackets() const {
-		return _sendOnlinePackets.current() && (!_storyGhost.current() || sendOnlinePacketsLocked());
-	}
-	[[nodiscard]] bool sendUploadProgress() const {
-		return _sendUploadProgress.current() && (!_storyGhost.current() || sendUploadProgressLocked());
-	}
-	[[nodiscard]] bool sendOfflinePacketAfterOnline() const {
-		return _sendOfflinePacketAfterOnline.current()
-			|| (_storyGhost.current() && !sendOfflinePacketAfterOnlineLocked());
-	}
-	[[nodiscard]] bool markReadAfterAction() const { return _markReadAfterAction.current(); }
-	[[nodiscard]] bool useScheduledMessages() const { return _useScheduledMessages.current(); }
-	[[nodiscard]] SendWithoutSoundOption sendWithoutSound() const { return _sendWithoutSound.current(); }
-	[[nodiscard]] bool shouldSendWithoutSound() const;
-	[[nodiscard]] bool suggestGhostModeBeforeViewingStory() const { return _suggestGhostModeBeforeViewingStory.current(); }
-	[[nodiscard]] bool isGhostModeActive() const { return _ghostModeActive.current(); }
-	[[nodiscard]] bool isUseScheduledMessages() const { return isGhostModeActive() && useScheduledMessages(); }
-
-	[[nodiscard]] bool sendReadMessagesLocked() const { return _sendReadMessagesLocked.current(); }
-	[[nodiscard]] bool sendReadStoriesLocked() const { return _sendReadStoriesLocked.current(); }
-	[[nodiscard]] bool sendOnlinePacketsLocked() const { return _sendOnlinePacketsLocked.current(); }
-	[[nodiscard]] bool sendUploadProgressLocked() const { return _sendUploadProgressLocked.current(); }
-	[[nodiscard]] bool sendOfflinePacketAfterOnlineLocked() const { return _sendOfflinePacketAfterOnlineLocked.current(); }
-
-	void setSendReadMessages(bool val);
-	void setSendReadStories(bool val);
-	void setSendOnlinePackets(bool val);
-	void setSendUploadProgress(bool val);
-	void setSendOfflinePacketAfterOnline(bool val);
-	void setMarkReadAfterAction(bool val);
-	void setUseScheduledMessages(bool val);
-	void setSendWithoutSound(SendWithoutSoundOption val);
-	void setSuggestGhostModeBeforeViewingStory(bool val);
-	void setGhostModeEnabled(bool val);
-
-	void setSendReadMessagesLocked(bool val);
-	void setSendReadStoriesLocked(bool val);
-	void setSendOnlinePacketsLocked(bool val);
-	void setSendUploadProgressLocked(bool val);
-	void setSendOfflinePacketAfterOnlineLocked(bool val);
-
-	[[nodiscard]] rpl::producer<bool> sendReadMessagesValue() const;
-	[[nodiscard]] rpl::producer<bool> sendReadStoriesValue() const;
-	[[nodiscard]] rpl::producer<bool> sendOnlinePacketsValue() const;
-	[[nodiscard]] rpl::producer<bool> sendUploadProgressValue() const { return _sendUploadProgress.value(); }
-	[[nodiscard]] rpl::producer<bool> sendUploadProgressChanges() const { return _sendUploadProgress.changes(); }
-	[[nodiscard]] rpl::producer<bool> sendOfflinePacketAfterOnlineValue() const { return _sendOfflinePacketAfterOnline.value(); }
-	[[nodiscard]] rpl::producer<bool> sendOfflinePacketAfterOnlineChanges() const { return _sendOfflinePacketAfterOnline.changes(); }
-	[[nodiscard]] rpl::producer<bool> markReadAfterActionValue() const { return _markReadAfterAction.value(); }
-	[[nodiscard]] rpl::producer<bool> markReadAfterActionChanges() const { return _markReadAfterAction.changes(); }
-	[[nodiscard]] rpl::producer<bool> useScheduledMessagesValue() const { return _useScheduledMessages.value(); }
-	[[nodiscard]] rpl::producer<bool> useScheduledMessagesChanges() const { return _useScheduledMessages.changes(); }
-	[[nodiscard]] rpl::producer<SendWithoutSoundOption> sendWithoutSoundValue() const { return _sendWithoutSound.value(); }
-	[[nodiscard]] rpl::producer<SendWithoutSoundOption> sendWithoutSoundChanges() const { return _sendWithoutSound.changes(); }
-	[[nodiscard]] rpl::producer<bool> suggestGhostModeBeforeViewingStoryValue() const { return _suggestGhostModeBeforeViewingStory.value(); }
-	[[nodiscard]] rpl::producer<bool> suggestGhostModeBeforeViewingStoryChanges() const { return _suggestGhostModeBeforeViewingStory.changes(); }
-	[[nodiscard]] rpl::producer<bool> ghostModeActiveValue() const { return _ghostModeActive.value(); }
-	[[nodiscard]] rpl::producer<bool> ghostModeActiveChanges() const { return _ghostModeActive.changes(); }
-
-	[[nodiscard]] rpl::producer<bool> sendReadMessagesLockedValue() const { return _sendReadMessagesLocked.value(); }
-	[[nodiscard]] rpl::producer<bool> sendReadMessagesLockedChanges() const { return _sendReadMessagesLocked.changes(); }
-	[[nodiscard]] rpl::producer<bool> sendReadStoriesLockedValue() const { return _sendReadStoriesLocked.value(); }
-	[[nodiscard]] rpl::producer<bool> sendReadStoriesLockedChanges() const { return _sendReadStoriesLocked.changes(); }
-	[[nodiscard]] rpl::producer<bool> sendOnlinePacketsLockedValue() const { return _sendOnlinePacketsLocked.value(); }
-	[[nodiscard]] rpl::producer<bool> sendOnlinePacketsLockedChanges() const { return _sendOnlinePacketsLocked.changes(); }
-	[[nodiscard]] rpl::producer<bool> sendUploadProgressLockedValue() const { return _sendUploadProgressLocked.value(); }
-	[[nodiscard]] rpl::producer<bool> sendUploadProgressLockedChanges() const { return _sendUploadProgressLocked.changes(); }
-	[[nodiscard]] rpl::producer<bool> sendOfflinePacketAfterOnlineLockedValue() const { return _sendOfflinePacketAfterOnlineLocked.value(); }
-	[[nodiscard]] rpl::producer<bool> sendOfflinePacketAfterOnlineLockedChanges() const { return _sendOfflinePacketAfterOnlineLocked.changes(); }
-
-	friend void to_json(nlohmann::json &j, const GhostModeAccountSettings &s);
-	friend void from_json(const nlohmann::json &j, GhostModeAccountSettings &s);
-
-private:
-	friend class JelSettings;
-
-	rpl::variable<bool> _sendReadMessages = true;
-	rpl::variable<bool> _sendReadStories = true;
-	rpl::variable<bool> _sendOnlinePackets = true;
-	rpl::variable<bool> _sendUploadProgress = true;
-	rpl::variable<bool> _sendOfflinePacketAfterOnline = false;
-	rpl::variable<bool> _markReadAfterAction = true;
-	rpl::variable<bool> _useScheduledMessages = false;
-	rpl::variable<SendWithoutSoundOption> _sendWithoutSound = SendWithoutSoundOption::Never;
-	rpl::variable<bool> _suggestGhostModeBeforeViewingStory = true;
-	rpl::variable<bool> _ghostModeActive = false;
-	rpl::variable<bool> _storyGhost = false;
-
-	rpl::variable<bool> _sendReadMessagesLocked = false;
-	rpl::variable<bool> _sendReadStoriesLocked = false;
-	rpl::variable<bool> _sendOnlinePacketsLocked = false;
-	rpl::variable<bool> _sendUploadProgressLocked = false;
-	rpl::variable<bool> _sendOfflinePacketAfterOnlineLocked = false;
-	rpl::lifetime _lifetime;
-};
-
-void to_json(nlohmann::json &j, const GhostModeAccountSettings &s);
-void from_json(const nlohmann::json &j, GhostModeAccountSettings &s);
-
-class MessageShotSettings {
-public:
-	[[nodiscard]] bool showBackground() const { return _showBackground.current(); }
-	[[nodiscard]] bool showDate() const { return _showDate.current(); }
-	[[nodiscard]] bool showReactions() const { return _showReactions.current(); }
-	[[nodiscard]] bool showHeaderDecorations() const { return _showHeaderDecorations.current(); }
-	[[nodiscard]] bool showColorfulReplies() const { return _showColorfulReplies.current(); }
-	[[nodiscard]] bool revealSpoilers() const { return _revealSpoilers.current(); }
-	[[nodiscard]] int embeddedThemeType() const { return _embeddedThemeType.current(); }
-	[[nodiscard]] uint32 embeddedThemeAccentColor() const { return _embeddedThemeAccentColor.current(); }
-	[[nodiscard]] uint64 cloudThemeId() const { return _cloudThemeId.current(); }
-	[[nodiscard]] uint64 cloudThemeAccessHash() const { return _cloudThemeAccessHash.current(); }
-	[[nodiscard]] uint64 cloudThemeDocumentId() const { return _cloudThemeDocumentId.current(); }
-	[[nodiscard]] const QString &cloudThemeTitle() const { return _cloudThemeTitle.current(); }
-	[[nodiscard]] uint64 cloudThemeAccountId() const { return _cloudThemeAccountId.current(); }
-
-	void setShowBackground(bool val);
-	void setShowDate(bool val);
-	void setShowReactions(bool val);
-	void setShowHeaderDecorations(bool val);
-	void setShowColorfulReplies(bool val);
-	void setRevealSpoilers(bool val);
-
-	void setEmbeddedTheme(int type, uint32 accentColor = 0);
-	void setCloudTheme(uint64 accountId, uint64 id, uint64 accessHash, uint64 documentId, const QString &title);
-	void clearTheme();
-
-	friend void to_json(nlohmann::json &j, const MessageShotSettings &s);
-	friend void from_json(const nlohmann::json &j, MessageShotSettings &s);
-
-private:
-	friend class JelSettings;
-	[[nodiscard]] bool isCloudThemeEmpty() const;
-	void clearCloudThemeData();
-
-	rpl::variable<bool> _showBackground = true;
-	rpl::variable<bool> _showDate = false;
-	rpl::variable<bool> _showReactions = false;
-	rpl::variable<bool> _showHeaderDecorations = true;
-	rpl::variable<bool> _showColorfulReplies = true;
-	rpl::variable<bool> _revealSpoilers = true;
-
-	rpl::variable<int> _embeddedThemeType = -1;
-	rpl::variable<uint32> _embeddedThemeAccentColor = 0;
-
-	rpl::variable<uint64> _cloudThemeId = 0;
-	rpl::variable<uint64> _cloudThemeAccessHash = 0;
-	rpl::variable<uint64> _cloudThemeDocumentId = 0;
-	rpl::variable<QString> _cloudThemeTitle;
-	rpl::variable<uint64> _cloudThemeAccountId = 0;
-
-};
-
-void to_json(nlohmann::json &j, const MessageShotSettings &s);
-void from_json(const nlohmann::json &j, MessageShotSettings &s);
 
 class JelSettings {
 public:
@@ -265,8 +63,8 @@ public:
 	[[nodiscard]] static JelSettings &getInstance();
 
 	static void load();
-	static void save();
-	static void reset();
+	static bool save();
+	static bool reset();
 
 	[[nodiscard]] static GhostModeAccountSettings &ghost(not_null<Main::Session*> session);
 	[[nodiscard]] static GhostModeAccountSettings &ghost(uint64 userId);
@@ -671,11 +469,11 @@ public:
 	[[nodiscard]] rpl::producer<bool> channelPromoShownValue() const { return _channelPromoShown.value(); }
 	[[nodiscard]] rpl::producer<bool> channelPromoShownChanges() const { return _channelPromoShown.changes(); }
 
-	friend void to_json(nlohmann::json &j, const JelSettings &s);
-	friend void from_json(const nlohmann::json &j, JelSettings &s);
+	friend struct JelSettingsJson;
 
 private:
 	JelSettings();
+	static void repaintApp();
 	void updateMentionsMuteUntil(uint64 peerId, int until);
 	void scheduleMentionsMuteExpiry();
 	void expireMentionsMutes();
@@ -786,7 +584,5 @@ private:
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;
 
 	MessageShotSettings _messageShotSettings;
-};
 
-void to_json(nlohmann::json &j, const JelSettings &s);
-void from_json(const nlohmann::json &j, JelSettings &s);
+};

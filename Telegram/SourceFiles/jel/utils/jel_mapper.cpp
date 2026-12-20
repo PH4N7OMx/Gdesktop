@@ -9,12 +9,17 @@
 #include "apiwrap.h"
 #include "api/api_text_entities.h"
 #include "data/data_document.h"
+#include "data/data_forum_topic.h"
+#include "data/data_media_types.h"
+#include "data/data_peer.h"
 #include "data/data_photo.h"
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "iv/iv_rich_page.h"
+#include "iv/iv_rich_message_serializer.h"
+#include "jel/data/article_archive.h"
 #include "jel/data/entities.h"
 #include "lang/lang_keys.h"
 #include "mtproto/connection_abstract.h"
@@ -53,6 +58,7 @@ constexpr auto kMessageFlagRestricted = 0x00400000;
 constexpr auto kMessageFlagHasReplies = 0x00800000;
 constexpr auto kMessageFlagIsPinned = 0x01000000;
 constexpr auto kMessageFlagHasTTL = 0x02000000;
+constexpr auto kMessageFlagNoForwards = 0x04000000;
 constexpr auto kMessageFlagInvertMedia = 0x08000000;
 constexpr auto kMessageFlagHasSavedPeer = 0x10000000;
 
@@ -87,11 +93,28 @@ std::optional<MTPObject> deserializeObject(const std::vector<char> &bytes) {
 [[nodiscard]] TextWithEntities archiveText(
 		not_null<HistoryItem*> item,
 		JelMessageBase &message) {
-	const auto full = item->fullRichPage();
-	if (const auto page = full ? full : item->richPage()) {
-		if (const auto &source = page->original.message) {
+	if (const auto page = BestArticle(item->fullRichPage(), item->richPage())) {
+		const auto source = ArchiveArticle<MTPRichMessage>(
+			*page,
+			[&](const Iv::RichPage &page) {
+				return Iv::SerializeInputRichMessage(
+					&item->history()->session(),
+					page,
+					Iv::SerializeInputRichMessageMode::FinalSubmit).value;
+			},
+			[](const MTPDinputRichMessage &data) {
+				using Flag = MTPDrichMessage::Flag;
+				return MTP_richMessage(
+					MTP_flags(data.is_rtl() ? Flag::f_rtl : Flag()),
+					data.vblocks(),
+					MTP_vector<MTPPhoto>(),
+					MTP_vector<MTPDocument>());
+			});
+		if (source) {
 			message.documentType = kArticle;
 			message.documentSerialized = serializeObject(*source);
+		} else if (!page->part) {
+			LOG(("JelArchive: incomplete or unserializable article, saving text only."));
 		}
 		auto text = Iv::FlattenRichPageToSimpleText(*page);
 		if (page->part) {
@@ -148,6 +171,12 @@ not_null<HistoryItem*> restoreContent(
 		not_null<History*> history,
 		HistoryItemCommonFields fields,
 		const JelMessageBase &message) {
+	if (message.flags & kMessageFlagNoForwards) {
+		fields.flags |= MessageFlag::JelNoForwards;
+	}
+	if (message.flags & kMessageFlagInvertMedia) {
+		fields.flags |= MessageFlag::InvertMedia;
+	}
 	auto text = TextWithEntities::Simple(QString::fromStdString(message.text));
 	if (const auto entities = deserializeObject<MTPVector<MTPMessageEntity>>(
 			message.textEntities)) {
@@ -157,10 +186,10 @@ not_null<HistoryItem*> restoreContent(
 		if (const auto wire = deserializeObject<MTPRichMessage>(
 				message.documentSerialized)) {
 			const auto page = Iv::ParseRichPage(&history->session(), *wire);
-			if (page && !page->part && !page->blocks.empty()) {
+			if (page && !page->blocks.empty()) {
 				const auto item = history->makeMessage(
 					std::move(fields),
-					Iv::FlattenRichPageSummary(page),
+					page->part ? text : Iv::FlattenRichPageSummary(page),
 					MTP_messageMediaEmpty());
 				item->setRichPage(page);
 				return item;
@@ -211,9 +240,8 @@ not_null<HistoryItem*> restoreContent(
 int mapItemFlagsToMTPFlags(not_null<HistoryItem*> item) {
 	int flags = 0;
 
-	const auto thread = item->topic()
-							? reinterpret_cast<Data::Thread*>(item->topic())
-							: item->history();
+	const auto topic = item->topic();
+	const auto thread = topic ? static_cast<Data::Thread*>(topic) : item->history();
 	if (item->unread(thread)) {
 		flags |= kMessageFlagUnread;
 	}
@@ -309,6 +337,13 @@ int mapItemFlagsToMTPFlags(not_null<HistoryItem*> item) {
 
 	if (item->ttlDestroyAt() > 0) {
 		flags |= kMessageFlagHasTTL;
+	}
+
+	if (item->isJelNoForwards()
+		|| item->history()->peer->isJelNoForwards()
+		|| item->from()->isJelNoForwards()
+		|| (item->media() && item->media()->ttlSeconds())) {
+		flags |= kMessageFlagNoForwards;
 	}
 
 	if (item->invertMedia()) {

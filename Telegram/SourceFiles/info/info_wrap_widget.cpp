@@ -58,7 +58,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "jel/features/filters/filters_cache_controller.h"
 #include "jel/ui/settings/filters/edit_filter.h"
 #include "jel/ui/settings/filters/settings_filters_list.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
 #include "inline_bots/bot_attach_web_view.h"
 #include "styles/style_jel_settings.h"
 #include "window/window_peer_menu.h"

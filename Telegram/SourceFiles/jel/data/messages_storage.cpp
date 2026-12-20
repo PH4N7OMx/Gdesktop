@@ -10,7 +10,8 @@
 #include "jel/features/filters/filters_controller.h"
 #include "jel/jel_settings.h"
 #include "jel/utils/jel_mapper.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "jel/utils/peer_lookup.h"
 #include "api/api_text_entities.h"
 #include "base/unixtime.h"
 #include "data/data_document.h"
@@ -120,23 +121,23 @@ namespace {
 	return changed || mediaChanged(item, edit.mtpMedia);
 }
 
-template<typename DerivedMessage>
-std::vector<JelMessageBase> convertToBase(const std::vector<DerivedMessage> &messages) {
-	std::vector<JelMessageBase> based;
+template <typename DerivedMessage>
+std::vector<JelMessageBase> convertToBase(
+		std::vector<DerivedMessage> messages) {
+	auto based = std::vector<JelMessageBase>();
 	based.reserve(messages.size());
-	for (const auto &msg : messages) {
-		based.push_back(static_cast<JelMessageBase>(msg));
+	for (auto &msg : messages) {
+		based.push_back(std::move(msg));
 	}
 	return based;
 }
 
 void map(not_null<HistoryItem*> item, JelMessageBase &message) {
-	const ID userId = item->history()->owner().session().userId().bare & PeerId::kChatTypeMask;
-
-	message.userId = userId;
-	message.dialogId = getDialogIdFromPeer(item->history()->peer);
+	const auto key = archiveKey(item->history()->peer);
+	message.userId = key.userId;
+	message.dialogId = key.dialogId;
 	message.groupedId = item->groupId().raw();
-	message.peerId = item->history()->peer->id.value & PeerId::kChatTypeMask;
+	message.peerId = key.peerId;
 	message.fromId = SerializePeerId(item->from()->id);
 	message.topicId = item->history()->isForum() ? item->topicRootId().bare : 0;
 	message.messageId = item->id.bare;
@@ -190,6 +191,14 @@ void saveRevision(not_null<HistoryItem*> item) {
 
 } // namespace
 
+JelArchiveKey archiveKey(not_null<PeerData*> peer) {
+	return {
+		.userId = ID(peer->session().userId().bare),
+		.dialogId = getDialogIdFromPeer(peer),
+		.peerId = ID(SerializePeerId(peer->id)),
+	};
+}
+
 void saveBeforeEdit(
 		not_null<HistoryItem*> item,
 		const HistoryMessageEdition &edit) {
@@ -211,13 +220,22 @@ void saveBeforePollUpdate(not_null<HistoryItem*> item, const MTPDpoll &poll) {
 	}
 }
 
-std::vector<JelMessageBase> getEditedMessages(ID userId, ID dialogId, ID msgId, ID minId, ID maxId, int totalLimit) {
-	return convertToBase(JelDatabase::getEditedMessages(userId, dialogId, msgId, minId, maxId, totalLimit));
+std::vector<JelMessageBase> getEditedMessages(
+		JelArchiveKey key,
+		ID messageId,
+		ID minId,
+		ID maxId,
+		int totalLimit) {
+	return convertToBase(JelDatabase::getEditedMessages(
+		key,
+		messageId,
+		minId,
+		maxId,
+		totalLimit));
 }
 
 bool hasRevisions(not_null<PeerData*> peer, MsgId messageId) {
-	const ID userId = peer->session().userId().bare & PeerId::kChatTypeMask;
-	return JelDatabase::hasRevisions(userId, getDialogIdFromPeer(peer), messageId.bare);
+	return JelDatabase::hasRevisions(archiveKey(peer), messageId.bare);
 }
 
 bool hasRevisions(not_null<HistoryItem*> item) {
@@ -235,26 +253,34 @@ void addDeletedMessage(not_null<HistoryItem*> item) {
 	JelDatabase::addDeletedMessage(message);
 }
 
-std::vector<JelMessageBase>
-getDeletedMessages(ID userId, ID dialogId, ID topicId, ID minId, ID maxId, int totalLimit, const QString &searchQuery) {
-	return convertToBase(
-		JelDatabase::getDeletedMessages(userId, dialogId, topicId, minId, maxId, totalLimit, searchQuery.toStdString()));
+std::vector<JelMessageBase> getDeletedMessages(
+		JelArchiveKey key,
+		ID topicId,
+		ID minId,
+		ID maxId,
+		int totalLimit,
+		const QString &searchQuery) {
+	return convertToBase(JelDatabase::getDeletedMessages(
+		key,
+		topicId,
+		minId,
+		maxId,
+		totalLimit,
+		searchQuery.toStdString()));
 }
 
 bool hasDeletedMessages(not_null<PeerData*> peer, ID topicId) {
-	const ID userId = peer->session().userId().bare & PeerId::kChatTypeMask;
-	return JelDatabase::hasDeletedMessages(userId, getDialogIdFromPeer(peer), topicId);
+	return JelDatabase::hasDeletedMessages(archiveKey(peer), topicId);
 }
 
-void removeDeletedMessage(not_null<HistoryItem*> item) {
-	const auto peer = item->history()->peer;
-	const ID userId = peer->session().userId().bare & PeerId::kChatTypeMask;
-	JelDatabase::removeDeletedMessage(userId, getDialogIdFromPeer(peer), item->id.bare);
+bool removeDeletedMessage(not_null<HistoryItem*> item) {
+	return JelDatabase::removeDeletedMessage(
+		archiveKey(item->history()->peer),
+		item->id.bare);
 }
 
-void clearDeletedMessages(not_null<PeerData*> peer, ID topicId) {
-	const ID userId = peer->session().userId().bare & PeerId::kChatTypeMask;
-	JelDatabase::clearDeletedMessages(userId, getDialogIdFromPeer(peer), topicId);
+bool clearDeletedMessages(not_null<PeerData*> peer, ID topicId) {
+	return JelDatabase::clearDeletedMessages(archiveKey(peer), topicId);
 }
 
 }

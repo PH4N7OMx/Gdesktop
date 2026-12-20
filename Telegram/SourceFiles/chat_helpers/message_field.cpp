@@ -1506,7 +1506,7 @@ std::unique_ptr<Ui::AbstractButton> JelForwardWriteRestriction(
 	using namespace Ui;
 
 	// status and part
-	const auto pair = JelForward::stateName(peer);
+	const auto pair = JelForward::stateName(session, peer);
 
 	auto result = std::make_unique<FlatButton>(
 		parent,
@@ -1555,7 +1555,7 @@ std::unique_ptr<Ui::AbstractButton> JelForwardWriteRestriction(
 
 	}, title->lifetime());
 
-	raw->setClickedCallback([&] {
+	raw->setClickedCallback([peer, &session] {
 		JelForward::cancelForward(peer, session);
 	});
 

@@ -13,7 +13,7 @@
 #include <type_traits>
 #include "jel/jel_settings.h"
 #include "jel/ui/boxes/message_shot_box.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
 #include "boxes/abstract_box.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
@@ -46,34 +46,25 @@
 
 namespace JelFeatures::MessageShot {
 
-ShotConfig *config = nullptr;
-
 bool takingShot = false;
 bool choosingTheme = false;
 
-void setShotConfig(ShotConfig &config) {
-	MessageShot::config = &config;
-}
-
-void resetShotConfig() {
-	config = nullptr;
-}
-
-ShotConfig getShotConfig() {
-	return *config;
+bool simpleQuotesAndReplies() {
+	const auto &settings = JelSettings::getInstance();
+	return isTakingShot()
+		? !settings.messageShotSettings().showColorfulReplies()
+		: settings.simpleQuotesAndReplies();
 }
 
 bool ignoreRender(RenderPart part) {
-	if (!config) {
+	if (!isTakingShot()) {
 		return false;
 	}
 
 	const auto &s = JelSettings::getInstance().messageShotSettings();
-	return isTakingShot()
-		&& ((part == RenderPart::Date && !s.showDate())
-			|| (part == RenderPart::Reactions && !s.showReactions())
-			|| (part == RenderPart::HeaderDecorations
-				&& !s.showHeaderDecorations()));
+	return (part == RenderPart::Date && !s.showDate())
+		|| (part == RenderPart::Reactions && !s.showReactions())
+		|| (part == RenderPart::HeaderDecorations && !s.showHeaderDecorations());
 }
 
 bool isTakingShot() {

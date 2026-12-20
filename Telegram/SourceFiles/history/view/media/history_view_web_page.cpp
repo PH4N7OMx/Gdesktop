@@ -45,7 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 
 // GummyGram includes
-#include "jel/jel_settings.h"
+#include "jel/features/message_shot/render_options.h"
 
 
 namespace HistoryView {
@@ -1051,8 +1051,7 @@ void WebPage::draw(QPainter &p, const PaintContext &context) const {
 			useColorIndex ? (colorIndex + 1) : 0)];
 	Ui::Text::ValidateQuotePaintCache(*cache, _st);
 	Ui::Text::FillQuotePaint(p, outer, *cache, _st);
-	const auto &settings = JelSettings::getInstance();
-	if (!settings.simpleQuotesAndReplies() && backgroundEmojiData) {
+	if (backgroundEmojiData && !JelFeatures::MessageShot::simpleQuotesAndReplies()) {
 		ValidateBackgroundEmoji(
 			backgroundEmojiId,
 			colorCollectible,

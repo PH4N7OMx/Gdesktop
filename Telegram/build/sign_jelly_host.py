@@ -10,7 +10,7 @@ def sign_bundle(bundle, identity, app_entitlements=None, timestamp=False, runtim
     if not helper.is_file() or helper.is_symlink():
         raise RuntimeError('JellyPlugins host is missing from the bundle: ' + str(helper))
     root = pathlib.Path(__file__).resolve().parents[2]
-    entitlement = root / 'jellyplugins/v2/host/host.entitlements'
+    entitlement = root / 'jellyplugins/host/host.entitlements'
     if any((bundle / path).exists() for path in (
             'Contents/Helpers/TelegramWidgetHelper',
             'Contents/XPCServices/TelegramWidgetHelper.xpc')):

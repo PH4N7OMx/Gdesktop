@@ -61,7 +61,7 @@ private:
 	void gotFailure(const QNetworkReply::NetworkError &error);
 
 	ApplyChanges prepareChanges(const QJsonObject &response);
-	void applyChanges(const ApplyChanges &changes);
+	void applyChanges(not_null<Main::Session*> session, const ApplyChanges &changes);
 
 	std::unique_ptr<QNetworkAccessManager> _manager = nullptr;
 };

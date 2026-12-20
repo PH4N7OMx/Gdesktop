@@ -1,4 +1,4 @@
-# JellyPlugins v2
+# JellyPlugins
 
 TypeScript/JavaScript plugins run in a separate QuickJS process. The new system is connected to GummyGram sources for Windows, Linux and macOS. Native builds and visual validation remain required; source edits do not update installed clients.
 

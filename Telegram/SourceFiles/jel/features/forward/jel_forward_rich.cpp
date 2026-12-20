@@ -7,7 +7,6 @@
 #include "jel/features/forward/jel_forward_rich.h"
 
 #include "jel/features/forward/jel_sync.h"
-#include "jel/utils/telegram_helpers.h"
 #include "base/flat_map.h"
 #include "data/data_document.h"
 #include "data/data_file_origin.h"
@@ -18,6 +17,12 @@
 #include "iv/iv_rich_message_serializer.h"
 #include "iv/iv_rich_page.h"
 #include "storage/localimageloader.h"
+
+#include <QtCore/QFileInfo>
+#include <algorithm>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace JelForward {
 namespace {
@@ -110,43 +115,24 @@ void collectMedia(not_null<Main::Session*> session, const std::vector<Block> &bl
 									  const Fn<bool()> &cancelled) {
 	auto result = RichMedia();
 
-	const auto ensureUploaded = [&](const QString &path,
-									int64 expected,
-									const Fn<void()> &load,
-									SendMediaType type,
-									bool forceFile)
-	{
-		const auto ready = [&]
-		{
-			const auto size = JelSync::fileSize(path);
-			return size > 0 && size >= expected;
-		};
-		if (!ready()) {
-			load();
-			if (!ready()) {
-				return JelSync::UploadedFile();
-			}
-		}
-		return JelSync::uploadFileSync(session, peer, path, type, forceFile);
-	};
-
 	for (const auto &[id, photo] : source.photos) {
 		if (cancelled()) {
 			return result;
 		}
 
-		const auto uploaded = ensureUploaded(
-			JelSync::filePath(session, photo),
-			photo->imageByteSize(Data::PhotoSize::Large),
-			[&] {
-				JelSync::loadPhotoSync(
-					session,
-					photo,
-					origin,
-					cancelled);
-			},
+		const auto content = JelSync::loadPhotoSync(session, photo, origin, cancelled);
+		if (content.isEmpty()) {
+			return result;
+		}
+		const auto uploaded = JelSync::uploadFileSync(
+			session,
+			peer,
+			{},
 			SendMediaType::Photo,
-			false);
+			false,
+			cancelled,
+			{},
+			content);
 		if (uploaded.photo) {
 			result.photos.emplace(id, uploaded.photo);
 		} else {
@@ -159,11 +145,23 @@ void collectMedia(not_null<Main::Session*> session, const std::vector<Block> &bl
 			return result;
 		}
 
-		const auto playable = document->isVideoFile()
-			|| document->isGifv()
-			|| document->isSong()
-			|| document->isAudioFile()
-			|| document->isVoiceMessage();
+		struct DocumentSource {
+			QString name;
+			int64 size = 0;
+			bool playable = false;
+		};
+		const auto source = std::make_shared<DocumentSource>();
+		if (!JelSync::onMain(cancelled, [=] {
+			source->name = JelSync::documentFileName(document);
+			source->size = document->size;
+			source->playable = document->isVideoFile()
+				|| document->isGifv()
+				|| document->isSong()
+				|| document->isAudioFile()
+				|| document->isVoiceMessage();
+		})) {
+			return result;
+		}
 		const auto path = JelSync::loadDocumentSync(
 			session,
 			document,
@@ -173,14 +171,15 @@ void collectMedia(not_null<Main::Session*> session, const std::vector<Block> &bl
 		auto uploaded = JelSync::UploadedFile();
 		if (!path.isEmpty()
 			&& pathInfo.isFile()
-			&& pathInfo.size() == document->size) {
+			&& pathInfo.size() == source->size) {
 			uploaded = JelSync::uploadFileSync(
 				session,
 				peer,
 				path,
 				SendMediaType::File,
-				!playable,
-				JelSync::documentFileName(document));
+				!source->playable,
+				cancelled,
+				source->name);
 		}
 		if (uploaded.document) {
 			result.documents.emplace(id, uploaded.document);
@@ -192,54 +191,7 @@ void collectMedia(not_null<Main::Session*> session, const std::vector<Block> &bl
 	return result;
 }
 
-[[nodiscard]] bool runOnMainSync(Fn<void()> callback) {
-	auto latch = std::make_shared<TimedCountDownLatch>(1);
-	crl::on_main([latch, callback = std::move(callback)]
-	{
-		callback();
-		latch->countDown();
-	});
-	return latch->await(std::chrono::minutes(1));
-}
-
-void sanitizeRichText(Iv::RichPage::RichText &text) {
-	text.anchorId = QString();
-	text.anchorIds.clear();
-	const auto autolink = [](const EntityInText &entity)
-	{
-		switch (entity.type()) {
-		case EntityType::Mention:
-		case EntityType::Hashtag:
-		case EntityType::BotCommand:
-		case EntityType::Cashtag:
-		case EntityType::Url:
-		case EntityType::Email:
-		case EntityType::Phone:
-		case EntityType::BankCard:
-			return true;
-		default:
-			return false;
-		}
-	};
-	const auto removed = std::ranges::remove_if(text.text.entities, autolink);
-	text.text.entities.erase(removed.begin(), removed.end());
-}
-
-[[nodiscard]] bool isSerializableButton(const HistoryMessageMarkupButton &button) {
-	using Type = HistoryMessageMarkupButton::Type;
-	switch (button.type) {
-	case Type::Url:
-	case Type::CopyText:
-	case Type::Disabled:
-		return true;
-	case Type::UserProfile:
-		return button.data.toULongLong() != 0;
-	default:
-		return false;
-	}
-}
-
-void pruneBlocks(not_null<Main::Session*> session, std::vector<Block> &blocks, const RichMedia &remap);
+bool prepareBlocks(not_null<Main::Session*> session, std::vector<Block> &blocks, const RichMedia &remap);
 
 [[nodiscard]] bool prepareBlock(not_null<Main::Session*> session, Block &block, const RichMedia &remap) {
 	if (!isSerializableKind(block.kind)) {
@@ -282,92 +234,42 @@ void pruneBlocks(not_null<Main::Session*> session, std::vector<Block> &blocks, c
 			return false;
 		}
 		break;
-	case BlockKind::ButtonRow: {
-		auto &buttons = block.buttons;
-		const auto removed = std::ranges::remove_if(buttons, [](
-				const Iv::RichPage::Button &button) {
-			return !isSerializableButton(button.button);
-		});
-		buttons.erase(removed.begin(), removed.end());
-		if (buttons.empty()) {
-			return false;
-		}
-		for (auto &button : buttons) {
-			sanitizeRichText(button.text);
-		}
-		break;
-	}
 	case BlockKind::GroupedMedia: {
 		auto &items = block.mediaItems;
-		for (auto i = items.begin(); i != items.end();) {
-			auto kept = false;
-			if (i->kind == BlockKind::Photo) {
-				kept = remapPhoto(i->photoId, i->photo);
-			} else if (i->kind == BlockKind::Video) {
-				kept = remapDocument(i->documentId, i->document);
+		for (auto &item : items) {
+			if (item.kind == BlockKind::Photo) {
+				if (!remapPhoto(item.photoId, item.photo)) {
+					return false;
+				}
+			} else if (item.kind != BlockKind::Video
+				|| !remapDocument(item.documentId, item.document)) {
+				return false;
 			}
-			i = kept ? (i + 1) : items.erase(i);
 		}
 		if (items.empty()) {
 			return false;
 		}
 		break;
 	}
-	case BlockKind::Anchor:
-		if (block.anchorId.isEmpty()) {
-			return false;
-		}
-		break;
-	case BlockKind::Quote:
-		if (block.pullquote && !block.blocks.empty()) {
-			return false;
-		}
-		break;
-	case BlockKind::Code:
-		if (!block.blocks.empty()) {
-			return false;
-		}
-		break;
-	case BlockKind::Map:
-		if (block.zoom <= 0) {
-			return false;
-		}
-		break;
 	default:
 		break;
 	}
 
-	sanitizeRichText(block.text);
-	sanitizeRichText(block.caption);
-	if (block.kind != BlockKind::Anchor) {
-		block.anchorId = QString();
+	if (!prepareBlocks(session, block.blocks, remap)) {
+		return false;
 	}
-	for (auto &row : block.tableRows) {
-		for (auto &cell : row.cells) {
-			sanitizeRichText(cell.text);
-		}
-	}
-
-	pruneBlocks(session, block.blocks, remap);
 	for (auto &item : block.listItems) {
-		sanitizeRichText(item.text);
-		item.anchorId = QString();
-		pruneBlocks(session, item.blocks, remap);
+		if (!prepareBlocks(session, item.blocks, remap)) {
+			return false;
+		}
 	}
 	return true;
 }
 
-void pruneBlocks(not_null<Main::Session*> session, std::vector<Block> &blocks, const RichMedia &remap) {
-	auto write = blocks.begin();
-	for (auto read = blocks.begin(); read != blocks.end(); ++read) {
-		if (prepareBlock(session, *read, remap)) {
-			if (write != read) {
-				*write = std::move(*read);
-			}
-			++write;
-		}
-	}
-	blocks.erase(write, blocks.end());
+bool prepareBlocks(not_null<Main::Session*> session, std::vector<Block> &blocks, const RichMedia &remap) {
+	return std::ranges::all_of(blocks, [&](Block &block) {
+		return prepareBlock(session, block, remap);
+	});
 }
 
 } // namespace
@@ -376,16 +278,12 @@ bool forwardRichMessage(
 	not_null<Main::Session*> session,
 	FullMsgId itemId,
 	const Api::SendAction &action,
-	Fn<bool()> cancelled) {
-	if (!cancelled) {
-		cancelled = []
-		{
-			return false;
-		};
-	}
-
-	const auto source = JelSync::loadFullRichPageSync(session, itemId);
-	if (!source || cancelled()) {
+	Fn<bool()> cancelled,
+	std::shared_ptr<const Iv::RichPage> page) {
+	const auto source = (page && !page->part)
+		? page
+		: JelSync::loadFullRichPageSync(session, itemId, cancelled);
+	if (!source || source->part || cancelled()) {
 		return false;
 	}
 
@@ -393,12 +291,17 @@ bool forwardRichMessage(
 	{
 		Iv::RichPage page;
 		RichMedia media;
+		PeerData *peer = nullptr;
 		bool premiumBlocked = false;
 	};
 	const auto prepared = std::make_shared<PrepareState>();
 
-	const auto preparedOk = runOnMainSync([=]
+	const auto preparedOk = JelSync::onMain(cancelled, [=]
 	{
+		if (cancelled()) {
+			return;
+		}
+		prepared->peer = action.history->peer;
 		prepared->page = *source;
 		prepared->page.part = false;
 		prepared->page.views = 0;
@@ -414,19 +317,22 @@ bool forwardRichMessage(
 
 	const auto uploaded = reuploadMedia(
 		session,
-		action.history->peer,
+		prepared->peer,
 		itemId,
 		prepared->media,
 		cancelled);
-	if (cancelled()) {
+	if (cancelled()
+		|| uploaded.photos.size() != prepared->media.photos.size()
+		|| uploaded.documents.size() != prepared->media.documents.size()) {
 		return false;
 	}
 
 	const auto serialized = std::make_shared<std::optional<MTPInputRichMessage>>();
-	const auto serializedOk = runOnMainSync([=]
+	const auto serializedOk = JelSync::onMain(cancelled, [=]
 	{
-		pruneBlocks(session, prepared->page.blocks, uploaded);
-		if (prepared->page.blocks.empty()) {
+		if (cancelled()
+			|| prepared->page.blocks.empty()
+			|| !prepareBlocks(session, prepared->page.blocks, uploaded)) {
 			return;
 		}
 		const auto result = Iv::SerializeInputRichMessage(
@@ -441,7 +347,7 @@ bool forwardRichMessage(
 		return false;
 	}
 
-	return JelSync::sendRichMessageSync(session, **serialized, action);
+	return JelSync::sendRichMessageSync(session, **serialized, action, cancelled);
 }
 
 } // namespace JelForward

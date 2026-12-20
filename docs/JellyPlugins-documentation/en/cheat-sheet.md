@@ -11,4 +11,4 @@
 | `api.log.info / error` | `(message)` | `void` |
 | `api.settings` | Readonly JSON object | Current settings |
 
-See [API](api.md) for limits and [permissions](security.md) for access rules. `jellyplugins/v2/sdk.d.ts` is generated from `contract.json`. Handle denial and `OUTCOME_UNKNOWN`; never automatically retry a send with unknown outcome.
+See [API](api.md) for limits and [permissions](security.md) for access rules. `jellyplugins/sdk.d.ts` is generated from `contract.json`. Handle denial and `OUTCOME_UNKNOWN`; never automatically retry a send with unknown outcome.

@@ -214,8 +214,9 @@ void BuildOtherThings(SectionBuilder &builder) {
 			controller->show(Ui::MakeConfirmBox({
 				.text = tr::jel_ResetSettingsConfirmation(tr::rich),
 				.confirmed = [=](Fn<void()> &&close) {
-					JelSettings::reset();
-					controller->showToast(tr::lng_box_done(tr::now));
+					controller->showToast(JelSettings::reset()
+						? tr::lng_box_done(tr::now)
+						: tr::jel_SettingsSaveFailed(tr::now));
 					close();
 				},
 				.confirmText = tr::lng_box_yes(),

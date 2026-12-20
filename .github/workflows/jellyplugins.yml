@@ -1,0 +1,135 @@
+name: JellyPlugins build and isolation
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      runners:
+        type: string
+        default: '["ubuntu-24.04", "windows-2022", "macos-26", "macos-15-intel"]'
+  pull_request:
+    paths:
+      - jellyplugins/**
+      - Telegram/ThirdParty/widget-sandbox
+      - Telegram/SourceFiles/jel/plugins/**
+      - Telegram/SourceFiles/jel/settings/**
+      - Telegram/SourceFiles/jel/ui/settings/settings_plugins.cpp
+      - Telegram/cmake/jelly_plugins.cmake
+      - Telegram/build/sign_jelly_host.py
+      - Telegram/build/verify_jelly_runtime.py
+      - Telegram/build/tests/test_jelly_packaging.py
+      - Telegram/build/build.sh
+      - Telegram/build/build.bat
+      - Telegram/build/build_mac.py
+      - Telegram/build/setup.iss
+      - .github/actionlint.yaml
+      - .github/workflows/release.yml
+      - .github/workflows/canary.yml
+      - .github/workflows/jellyplugins.yml
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.runners || '["ubuntu-24.04", "windows-2022", "macos-26", "macos-15-intel"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      JELLY_BUILD_TYPE: ${{ startsWith(matrix.os, 'windows') && 'RelWithDebInfo' || 'Debug' }}
+      JELLY_QT_HOST: ${{ startsWith(matrix.os, 'windows') && 'windows' || startsWith(matrix.os, 'macos') && 'mac' || 'linux' }}
+      JELLY_QT_ARCH: ${{ startsWith(matrix.os, 'windows') && 'win64_msvc2022_64' || startsWith(matrix.os, 'macos') && 'clang_64' || 'linux_gcc_64' }}
+      JELLY_QT_ARCHIVES: ${{ startsWith(matrix.os, 'ubuntu') && 'qtbase icu' || 'qtbase' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize the shared engine
+        shell: bash
+        run: |
+          git submodule update --init Telegram/ThirdParty/widget-sandbox Telegram/ThirdParty/GSL Telegram/lib_base Telegram/lib_rpl
+          git -C Telegram/ThirdParty/widget-sandbox submodule update --init packages/ios/Sources/CQuickJS/quickjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: jellyplugins/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        id: qt-cache
+        with:
+          path: ${{ runner.temp }}/jelly-qt
+          key: jelly-qt-6.8.3-${{ runner.os }}-${{ runner.arch }}-${{ env.JELLY_QT_ARCH }}-v3
+      - name: Install Qt Core test SDK
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install aqtinstall==3.3.0
+          python -m aqt install-qt ${{ env.JELLY_QT_HOST }} desktop 6.8.3 ${{ env.JELLY_QT_ARCH }} --archives ${{ env.JELLY_QT_ARCHIVES }} --outputdir "${{ runner.temp }}/jelly-qt"
+      - name: Locate the test SDK
+        shell: bash
+        env:
+          JELLY_QT_ROOT: ${{ runner.temp }}/jelly-qt
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          matches = list(Path(os.environ['JELLY_QT_ROOT']).rglob('Qt6Config.cmake'))
+          if len(matches) != 1:
+              raise RuntimeError('Expected one Qt Core SDK, found ' + str(matches))
+          prefix = matches[0].parents[3]
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as file:
+              file.write('JELLY_QT_PREFIX=' + str(prefix) + '\n')
+              if os.name != 'nt':
+                  file.write('LD_LIBRARY_PATH=' + str(prefix / 'lib') + '\n')
+          with open(os.environ['GITHUB_PATH'], 'a', encoding='utf-8') as file:
+              file.write(str(prefix / 'bin') + '\n')
+          PY
+      - name: Validate SDK and embedded bootstrap
+        working-directory: jellyplugins
+        run: |
+          npm ci
+          npm run check
+          npm run test
+      - name: Check packaging and signing helpers
+        run: python -m unittest discover -s Telegram/build/tests -p test_jelly_packaging.py -v
+      - name: Check atomic settings recovery
+        run: |
+          cmake -S Telegram/SourceFiles/jel/settings/tests -B out/jel-settings "-DCMAKE_PREFIX_PATH=${{ env.JELLY_QT_PREFIX }}"
+          cmake --build out/jel-settings --config Debug
+          ctest --test-dir out/jel-settings -C Debug --output-on-failure
+      - name: Configure standalone host
+        run: cmake -S jellyplugins/host -B out/jellyplugins -DCMAKE_BUILD_TYPE=${{ env.JELLY_BUILD_TYPE }} -DJELLYPLUGINS_HOST_TESTS=ON -DJELLYPLUGINS_CLIENT_TESTS=ON "-DCMAKE_PREFIX_PATH=${{ env.JELLY_QT_PREFIX }}"
+      - name: Build standalone host and native test tools
+        id: native-build
+        run: cmake --build out/jellyplugins --config ${{ env.JELLY_BUILD_TYPE }} --parallel 2
+      - name: Sign macOS host and test fixtures with their own sandbox
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --sign - --entitlements jellyplugins/host/host.entitlements out/jellyplugins/jelly-plugin-host
+          codesign --force --sign - --entitlements jellyplugins/host/host.entitlements out/jellyplugins/jelly-sandbox-probe
+          codesign --force --sign - --entitlements jellyplugins/host/host.entitlements out/jellyplugins/jelly-stall-host
+      - name: Native client policy, persistence, scheduler and supervisor
+        run: ctest --test-dir out/jellyplugins -C ${{ env.JELLY_BUILD_TYPE }} --output-on-failure
+      - name: Native Windows isolation and protocol tests
+        if: always() && runner.os == 'Windows' && steps.native-build.outcome == 'success'
+        run: python jellyplugins/tests/host_smoke.py out/jellyplugins/${{ env.JELLY_BUILD_TYPE }}/jelly-plugin-host.exe --driver out/jellyplugins/${{ env.JELLY_BUILD_TYPE }}/jelly-host-driver.exe --probe out/jellyplugins/${{ env.JELLY_BUILD_TYPE }}/jelly-sandbox-probe.exe
+      - name: Native Linux and macOS isolation and protocol tests
+        if: always() && runner.os != 'Windows' && steps.native-build.outcome == 'success'
+        run: python jellyplugins/tests/host_smoke.py out/jellyplugins/jelly-plugin-host --probe out/jellyplugins/jelly-sandbox-probe
+      - name: Collect macOS runtime diagnostics
+        if: always() && runner.os == 'macOS' && steps.native-build.outcome == 'success'
+        run: |
+          mkdir -p out/jellyplugins/Testing/Temporary
+          /usr/bin/log show --style compact --last 5m --predicate 'process BEGINSWITH "jelly-" OR (process == "kernel" AND eventMessage CONTAINS "jelly-")' > out/jellyplugins/Testing/Temporary/macos-runtime.log
+      - name: Upload native test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jellyplugins-tests-${{ matrix.os }}
+          path: |
+            out/jellyplugins/Testing/Temporary/
+            ~/Library/Logs/DiagnosticReports/*jelly*
+          if-no-files-found: ignore

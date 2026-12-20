@@ -24,7 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_widgets.h"
 
 // GummyGram includes
-#include "jel/jel_settings.h"
+#include "jel/features/message_shot/render_options.h"
 #include "styles/style_jel_icons.h"
 
 
@@ -53,8 +53,7 @@ void EnsureBlockquoteCache(
 	cache->outlines = colors.outlines;
 	cache->icon = colors.name;
 
-	const auto &settings = JelSettings::getInstance();
-	if (settings.simpleQuotesAndReplies()) {
+	if (JelFeatures::MessageShot::simpleQuotesAndReplies()) {
 		cache->bg = QColor(0, 0, 0, 0);
 	}
 }

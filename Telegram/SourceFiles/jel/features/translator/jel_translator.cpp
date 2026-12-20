@@ -19,8 +19,6 @@
 #include <QtCore/QString>
 #include <QtNetwork/QNetworkReply>
 
-// todo: expose available languages from current translator and use in `ChooseTranslateToBox`
-
 namespace Jel::Translator {
 namespace {
 
@@ -112,6 +110,11 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 
 	const auto toLang = qs(req._toLang);
 	const auto fromLang = QStringLiteral("auto");
+	if (!req.session() || toLang.isEmpty()) {
+		triggerFail(id);
+		return id;
+	}
+	const auto scope = QString::number(req.session()->uniqueId()) + u":"_q;
 
 	if (!req.texts().v.isEmpty()) {
 		for (int i = 0; i < req.texts().v.size(); ++i) {
@@ -123,7 +126,7 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 			};
 			texts.push_back(textWithEntities);
 
-			const auto key = generateCacheKey(text, fromLang, toLang, req._provider);
+			const auto key = scope + generateCacheKey(text, fromLang, toLang, req._provider);
 			cacheKeys.push_back(key);
 
 			if (const auto cached = getFromCache(key, textWithEntities)) {
@@ -142,7 +145,8 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 					const auto textWithEntities = message->originalText();
 					texts.push_back(textWithEntities);
 
-					const auto key = generateMessageCacheKey(peerData->id, msgId, fromLang, toLang, req._provider);
+					const auto key = scope + generateMessageCacheKey(
+						peerData->id, msgId, fromLang, toLang, req._provider);
 					cacheKeys.push_back(key);
 
 					if (const auto cached = getFromCache(key, textWithEntities)) {
@@ -153,16 +157,14 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 						uncachedTexts.push_back(textWithEntities);
 					}
 				} else {
-					// todo: ??
-					texts.push_back({});
-					cacheKeys.push_back(QString());
-					resultTexts.push_back({});
+					triggerFail(id);
+					return id;
 				}
 			}
 		}
 	}
 
-	if (texts.empty() || toLang.isEmpty()) {
+	if (texts.empty()) {
 		triggerFail(id);
 		return id;
 	}
@@ -234,7 +236,7 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 			.toLang = req.toLang(),
 		},
 		.parsedData = {
-			.texts = uncachedTexts,
+			.texts = std::move(uncachedTexts),
 			.fromLang = fromLang,
 			.toLang = toLang,
 		},
@@ -285,7 +287,8 @@ TranslateManager *TranslateManager::currentInstance() {
 TranslateManager *TranslateManager::instance = nullptr;
 
 void TranslateManager::init() {
-	if (!instance) instance = new TranslateManager;
+	static auto manager = TranslateManager();
+	instance = &manager;
 }
 
 QString TranslateManager::generateCacheKey(const QString &text, const QString &fromLang, const QString &toLang, TranslationProvider provider) const {

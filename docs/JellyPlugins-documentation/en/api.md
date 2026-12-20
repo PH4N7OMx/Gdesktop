@@ -1,6 +1,6 @@
 # JellyPlugins API v2 reference
 
-GummyGram passes `api` to your activation function. Import types only: there is no SDK module to load at runtime. The path below assumes `jellyplugins/v2/examples/<name>/index.ts`.
+GummyGram passes `api` to your activation function. Import types only: there is no SDK module to load at runtime. The path below assumes `jellyplugins/examples/<name>/index.ts`.
 
 ```ts
 import type { Plugin } from "../../sdk";

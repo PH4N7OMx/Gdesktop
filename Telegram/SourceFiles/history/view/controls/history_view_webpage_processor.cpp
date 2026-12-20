@@ -17,7 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 
 // GummyGram includes
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/link_preview.h"
 
 
 namespace HistoryView::Controls {

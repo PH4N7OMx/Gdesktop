@@ -15,13 +15,16 @@
 #include "jel/data/messages_storage.h"
 #include "jel/features/filters/filters_controller.h"
 #include "jel/features/forward/jel_forward.h"
-#include "jel/features/forward/jel_forward_rich.h"
 #include "jel/ui/context_menu/menu_item_subtext.h"
 #include "jel/ui/message_history/history_section.h"
 #include "jel/ui/settings/filters/edit_filter.h"
 #include "jel/ui/settings/filters/settings_filters_list.h"
 #include "jel/utils/qt_key_modifiers_extended.h"
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "jel/features/ghost/ghost_actions.h"
+#include "jel/utils/media_details.h"
+#include "jel/utils/message_text.h"
+#include "jel/utils/peer_lookup.h"
 #include "base/call_delayed.h"
 #include "base/random.h"
 #include "base/unixtime.h"
@@ -58,6 +61,10 @@ Fn<void()> ClearDeletedMessagesHandler(not_null<Window::SessionController*> cont
 		controller->show(Ui::MakeConfirmBox({
 			.text = tr::jel_ClearDeletedMessagesText(tr::now),
 			.confirmed = [=](Fn<void()> &&close) {
+				if (!JelMessages::clearDeletedMessages(peer, topicId)) {
+					controller->showToast(tr::jel_ClearDeletedMessagesFailed(tr::now));
+					return;
+				}
 				auto items = std::vector<not_null<HistoryItem*>>();
 				for (const auto &block : peer->owner().history(peer)->blocks) {
 					for (const auto &view : block->messages) {
@@ -67,7 +74,6 @@ Fn<void()> ClearDeletedMessagesHandler(not_null<Window::SessionController*> cont
 						}
 					}
 				}
-				JelMessages::clearDeletedMessages(peer, topicId);
 				for (const auto &item : items) {
 					item->destroy();
 				}
@@ -95,10 +101,12 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 	const auto removeNext = std::make_shared<Fn<void(int)>>();
 	const auto requestNext = std::make_shared<Fn<void(MsgId)>>();
 
-	*removeNext = [=](int index)
-	{
+	*removeNext = [=, weak = std::weak_ptr(removeNext)](int index) {
 		if (index >= int(collected->size())) {
-			DEBUG_LOG(("Deleted all %1 my messages in this chat").arg(collected->size()));
+			return;
+		}
+		const auto next = weak.lock();
+		if (!next) {
 			return;
 		}
 
@@ -119,8 +127,8 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 			for (const auto &id : ids) {
 				history->rememberDeletedMessage(id.v);
 				if (const auto item = data.message(peer, id.v)) {
-					if (item->isDeleted()) {
-						JelMessages::removeDeletedMessage(item);
+					if (item->isDeleted() && !JelMessages::removeDeletedMessage(item)) {
+						continue;
 					}
 					remove.push_back(item);
 				}
@@ -133,7 +141,7 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 			const auto deleted = index + ids.size();
 			DEBUG_LOG(("Deleted batch %1, total deleted %2/%3").arg(batch).arg(deleted).arg(collected->size()));
 			const auto delay = crl::time(500 + base::RandomValue<int>() % 500);
-			base::call_delayed(delay, [=] { (*removeNext)(deleted); });
+			base::call_delayed(delay, session, [=] { (*next)(deleted); });
 		};
 		const auto fail = [=](const MTP::Error &error)
 		{
@@ -146,8 +154,8 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 				const auto seconds = (underscore >= 0)
 					? type.mid(underscore + 1).toInt()
 					: 0;
-				const auto delay = crl::time(std::max(seconds, 1) * 1000);
-				base::call_delayed(delay, [=] { (*removeNext)(index); });
+				const auto delay = crl::time(std::max(seconds, 1)) * 1000;
+				base::call_delayed(delay, session, [=] { (*next)(index); });
 				return;
 			}
 
@@ -156,7 +164,9 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 				|| type == u"MESSAGE_ID_INVALID"_q) {
 				DEBUG_LOG(("Skipping batch %1 (%2 ids)").arg(batch).arg(ids.size()));
 				const auto delay = crl::time(500 + base::RandomValue<int>() % 500);
-				base::call_delayed(delay, [=] { (*removeNext)(index + ids.size()); });
+				base::call_delayed(delay, session, [=] {
+					(*next)(index + ids.size());
+				});
 				return;
 			}
 
@@ -181,8 +191,11 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 		}
 	};
 
-	*requestNext = [=](MsgId from)
-	{
+	*requestNext = [=, weak = std::weak_ptr(requestNext)](MsgId from) {
+		const auto next = weak.lock();
+		if (!next) {
+			return;
+		}
 		using Flag = MTPmessages_Search::Flag;
 		auto request = MTPmessages_Search(
 			MTP_flags(Flag::f_from_id),
@@ -221,8 +234,10 @@ void DeleteMyMessagesAfterConfirm(not_null<PeerData*> peer) {
 					++batchCount;
 				}
 				DEBUG_LOG(("Batch found %1 my messages, total %2").arg(batchCount).arg(collected->size()));
-				if (parsed.messageIds.size() == 100 && minId) {
-					(*requestNext)(minId - MsgId(1));
+				if (parsed.messageIds.size() == 100
+					&& minId
+					&& (!from || minId < from)) {
+					(*next)(minId);
 				} else {
 					DEBUG_LOG(("Found %1 my messages in this chat (SEARCH)").arg(collected->size()));
 					(*removeNext)(0);
@@ -815,17 +830,17 @@ void AddRepeatMessageAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item, Hi
 				: session->sendAsPeers().resolveChosen(peer).get();
 
 			const auto inRepliesView = (context == HistoryView::Context::Replies);
-			const auto replyTo = item->replyTo();
+			const auto currentItem = history->owner().message(itemId);
+			if (!currentItem) {
+				return;
+			}
+
+			const auto replyTo = currentItem->replyTo();
 			const auto hasReply = replyTo.messageId.msg != 0;
 			const auto shiftPressed = base::IsShiftPressed();
 
 			const auto useNoQuote = shiftPressed || (inRepliesView && !history->peer->isForum());
 			const auto preserveReply = inRepliesView ? hasReply : (hasReply && shiftPressed);
-
-			const auto currentItem = history->owner().message(itemId);
-			if (!currentItem) {
-				return;
-			}
 
 			auto action = Api::SendAction(
 				history,
@@ -846,21 +861,26 @@ void AddRepeatMessageAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item, Hi
 			}
 
 			if (useNoQuote) {
-				if (currentItem->richPage() && session->premium()) {
+				if (currentItem->richPage()) {
 					if (preserveReply) {
-						crl::async([=] {
-							JelForward::forwardRichMessage(session, itemId, action);
-						});
+						JelForward::forwardMessages(
+							session,
+							action,
+							Data::ResolvedForwardDraft(
+								HistoryItemsList{ currentItem },
+								Data::ForwardOptions::NoSenderNames));
 					} else {
 						const auto forwardDraft = Data::ForwardDraft{
 							.ids = MessageIdsList{ itemId },
 							.options = Data::ForwardOptions::NoSenderNames,
 						};
 						auto resolvedDraft = history->resolveForwardDraft(forwardDraft);
-						session->api().forwardMessages(
-							std::move(resolvedDraft),
-							action,
-							[] {});
+						if (!resolvedDraft.items.empty()) {
+							session->api().forwardMessages(
+								std::move(resolvedDraft),
+								action,
+								[] {});
+						}
 					}
 				} else {
 					auto message = ApiWrap::MessageToSend(action);
@@ -889,17 +909,7 @@ void AddRepeatMessageAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item, Hi
 				};
 				auto resolvedDraft = history->resolveForwardDraft(forwardDraft);
 
-				if (JelForward::isFullJelForwardNeeded(currentItem)) {
-					crl::async([=]
-					{
-						JelForward::forwardMessages(session, action, false, resolvedDraft);
-					});
-				} else if (JelForward::isJelForwardNeeded(currentItem)) {
-					crl::async([=]
-					{
-						JelForward::intelligentForward(session, action, resolvedDraft);
-					});
-				} else {
+				if (!resolvedDraft.items.empty()) {
 					session->api().forwardMessages(std::move(resolvedDraft), action, [] {});
 				}
 			}

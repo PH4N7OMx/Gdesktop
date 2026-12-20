@@ -27,19 +27,19 @@ env:
 jobs:
   jellyplugins-linux:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux' }}
-    uses: ./.github/workflows/jellyplugins-v2.yml
+    uses: ./.github/workflows/jellyplugins.yml
     with:
       runners: '["ubuntu-24.04"]'
 
   jellyplugins-windows:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows' }}
-    uses: ./.github/workflows/jellyplugins-v2.yml
+    uses: ./.github/workflows/jellyplugins.yml
     with:
       runners: '["windows-2022"]'
 
   jellyplugins-macos:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos' }}
-    uses: ./.github/workflows/jellyplugins-v2.yml
+    uses: ./.github/workflows/jellyplugins.yml
     with:
       runners: '["macos-26", "macos-15-intel"]'
 
@@ -63,10 +63,13 @@ jobs:
           python3 -m unittest discover -s Telegram/build/tests
           python3 Telegram/build/patch_codegen.py
 
-      - name: Check search, duplicate groups, ghost settings and archive
+      - name: Check standalone GummyGram features
         run: |
           python3 Telegram/SourceFiles/jel/features/search/tests/run_search_filters_test.py
           python3 Telegram/SourceFiles/jel/features/filters/tests/run_duplicate_group_test.py
+          python3 Telegram/SourceFiles/jel/features/forward/tests/run_forward_test.py
+          c++ -std=c++20 -ITelegram/SourceFiles/jel/utils Telegram/SourceFiles/jel/utils/tests/registration_model_test.cpp -o "$RUNNER_TEMP/registration-test"
+          "$RUNNER_TEMP/registration-test"
           python3 Telegram/SourceFiles/jel/utils/tests/run_ghost_settings_test.py
           python3 Telegram/SourceFiles/jel/data/tests/run_message_archive_test.py
 

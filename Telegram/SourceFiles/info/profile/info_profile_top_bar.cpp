@@ -125,7 +125,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // GummyGram includes
 #include "jel/ui/jel_userpic.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/ui/peer_badges.h"
+#include "jel/utils/peer_lookup.h"
 
 
 namespace Info::Profile {

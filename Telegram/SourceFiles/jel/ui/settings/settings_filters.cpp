@@ -13,7 +13,7 @@
 #include "jel/ui/boxes/import_filters_box.h"
 #include "jel/ui/settings/jel_builder.h"
 #include "jel/ui/settings/settings_main.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
 #include "boxes/abstract_box.h"
 #include "boxes/peer_list_box.h"
 #include "core/application.h"

@@ -3,16 +3,12 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
-  "types": "v2/sdk.d.ts",
+  "types": "sdk.d.ts",
   "scripts": {
-    "generate": "node v2/generate.mjs",
-    "check": "node v2/generate.mjs --check && tsc --noEmit",
-    "generate:v2": "node v2/generate.mjs",
-    "check:v2": "node v2/generate.mjs --check && tsc --noEmit -p v2/tsconfig.json",
-    "test:v2": "node --test v2/tests/contract.test.mjs v2/tests/runtime.test.mjs",
-    "pack:hello:v2": "node v2/pack.mjs v2/examples/hello",
-    "test": "node --test v2/tests/contract.test.mjs v2/tests/runtime.test.mjs",
-    "pack:hello": "node v2/pack.mjs v2/examples/hello"
+    "generate": "node generate.mjs",
+    "check": "node generate.mjs --check && tsc --noEmit",
+    "test": "node --test tests/contract.test.mjs tests/runtime.test.mjs",
+    "pack:hello": "node pack.mjs examples/hello"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

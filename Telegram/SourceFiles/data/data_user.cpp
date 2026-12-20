@@ -47,7 +47,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // GummyGram includes
 #include "jel/jel_settings.h"
 #include "jel/features/avatars/jel_avatar_resolver.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/message_text.h"
 
 namespace {
 

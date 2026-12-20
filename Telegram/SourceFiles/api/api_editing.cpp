@@ -34,7 +34,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/confirm_box.h"
 
 // GummyGram includes
-#include "jel/utils/telegram_helpers.h"
+#include "data/data_media_types.h"
+#include "jel/features/local_premium/emoji.h"
 
 
 namespace Api {

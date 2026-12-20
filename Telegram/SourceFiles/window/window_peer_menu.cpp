@@ -147,10 +147,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // GummyGram includes
 #include "jel/jel_settings.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/features/ghost/ghost_actions.h"
 #include "styles/style_jel_icons.h"
 #include "jel/ui/context_menu/context_menu.h"
-#include "jel/features/forward/jel_forward.h"
 
 
 namespace Window {
@@ -3609,7 +3608,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			tr::lng_photos_comment()),
 		st::shareCommentPadding);
 
-	const auto history = session->data().message(msgIds.front())->history();
+	const auto history = itemsList.front()->history();
 	const auto send = ShareBox::DefaultForwardCallback(
 		show,
 		history,
@@ -3677,9 +3676,13 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			state->submit = nullptr;
 			return true;
 		};
+		const auto items = owner->idsToItems(msgIds);
+		if (items.empty()) {
+			return;
+		}
 		auto forwardOptions = HistoryView::Controls::NormalizeForwardOptions(
 			session,
-			itemsList,
+			items,
 			state->box->forwardOptionsData());
 		send(
 			ranges::views::all(
@@ -3692,11 +3695,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			std::move(comment),
 			options,
 			forwardOptions);
-		const auto items = history->owner().idsToItems(msgIds);
-		const auto jelForwarding = JelForward::isJelForwardNeeded(items)
-			|| JelForward::isFullJelForwardNeeded(items.front());
-
-		if ((!state->submit || jelForwarding) && successCallback) {
+		if (successCallback && (!weak.get() || !state->submit)) {
 			successCallback();
 		}
 		// GummyGram-changed

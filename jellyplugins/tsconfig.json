@@ -6,7 +6,7 @@
     "lib": ["ES2020"],
     "strict": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": false
   },
-  "include": ["v2/sdk.d.ts", "v2/examples/**/*.ts"]
+  "include": ["sdk.d.ts", "examples/**/*.ts", "tests/sdk.test.ts"]
 }

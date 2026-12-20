@@ -423,7 +423,9 @@ public:
 		Ui::PreparedList &&list,
 		SendMediaType type,
 		std::shared_ptr<SendingAlbum> album,
-		SendAction action);
+		SendAction action,
+		Fn<void(FullMsgId)> localReady = nullptr,
+		Fn<bool()> cancelled = nullptr);
 	void sendFile(
 		const QByteArray &fileContent,
 		SendMediaType type,

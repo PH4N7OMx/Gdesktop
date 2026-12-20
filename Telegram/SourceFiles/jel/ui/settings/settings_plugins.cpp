@@ -64,7 +64,7 @@ void Heading(not_null<Ui::GenericBox*> box, const PluginInfo &info) {
 	box->addSkip(st::boxLittleSkip);
 	Label(box, info.package.version + (info.package.author.isEmpty() ? QString() : u" · "_q + info.package.author), true);
 	Label(box, info.package.id, true);
-	Label(box, tr::jel_JellyV2LocalPackage(tr::now), true);
+	Label(box, tr::jel_JellyLocalPackage(tr::now), true);
 }
 
 void ShowCapabilities(not_null<Ui::GenericBox*> box, const JellyPlugins::Client::Package &package) {
@@ -73,16 +73,16 @@ void ShowCapabilities(not_null<Ui::GenericBox*> box, const JellyPlugins::Client:
 	auto lines = QStringList();
 	for (const auto &entry : capabilities) {
 		const auto key = entry.toString();
-		lines.push_back((key == u"telegram.send"_q) ? tr::jel_JellyV2Send(tr::now)
-			: (key == u"telegram.read"_q) ? tr::jel_JellyV2Read(tr::now)
-			: (key == u"schedule"_q) ? tr::jel_JellyV2Schedule(tr::now)
-			: (key == u"storage"_q) ? tr::jel_JellyV2Storage(tr::now)
+		lines.push_back((key == u"telegram.send"_q) ? tr::jel_JellySend(tr::now)
+			: (key == u"telegram.read"_q) ? tr::jel_JellyRead(tr::now)
+			: (key == u"schedule"_q) ? tr::jel_JellySchedule(tr::now)
+			: (key == u"storage"_q) ? tr::jel_JellyStorage(tr::now)
 			: key);
 	}
 	Label(box, lines.empty()
-		? tr::jel_JellyV2NoCapabilities(tr::now)
-		: tr::jel_JellyV2Declared(tr::now) + u":\n"_q + lines.join('\n'));
-	Label(box, tr::jel_JellyV2DeclaredNotice(tr::now), true);
+		? tr::jel_JellyNoCapabilities(tr::now)
+		: tr::jel_JellyDeclared(tr::now) + u":\n"_q + lines.join('\n'));
+	Label(box, tr::jel_JellyDeclaredNotice(tr::now), true);
 }
 
 Ui::Checkbox *Check(not_null<Ui::GenericBox*> box, const QString &text, bool checked = false) {
@@ -123,10 +123,10 @@ Ui::InputField *Text(not_null<Ui::GenericBox*> box, const QString &value, bool r
 
 QString ModeName(AccessMode mode) {
 	switch (mode) {
-	case AccessMode::Inherit: return tr::jel_JellyV2ModeInherit(tr::now);
-	case AccessMode::Ask: return tr::jel_JellyV2ModeAsk(tr::now);
-	case AccessMode::Remember: return tr::jel_JellyV2ModeRemember(tr::now);
-	case AccessMode::Full: return tr::jel_JellyV2ModeFull(tr::now);
+	case AccessMode::Inherit: return tr::jel_JellyModeInherit(tr::now);
+	case AccessMode::Ask: return tr::jel_JellyModeAsk(tr::now);
+	case AccessMode::Remember: return tr::jel_JellyModeRemember(tr::now);
+	case AccessMode::Full: return tr::jel_JellyModeFull(tr::now);
 	}
 	Unexpected("Invalid plugin access mode");
 }
@@ -147,13 +147,13 @@ void ShowCode(not_null<Window::SessionController*> controller, const JellyPlugin
 }
 
 QString Status(const PluginInfo &info) {
-	if (info.waiting) return tr::jel_JellyV2Waiting(tr::now) + u" ("_q + QString::number(info.waiting) + ')';
+	if (info.waiting) return tr::jel_JellyWaiting(tr::now) + u" ("_q + QString::number(info.waiting) + ')';
 	switch (info.state) {
-	case RuntimeState::Starting: return tr::jel_JellyV2Starting(tr::now);
-	case RuntimeState::Activating: return tr::jel_JellyV2Activating(tr::now);
+	case RuntimeState::Starting: return tr::jel_JellyStarting(tr::now);
+	case RuntimeState::Activating: return tr::jel_JellyActivating(tr::now);
 	case RuntimeState::Ready: return tr::jel_JellyRunning(tr::now);
-	case RuntimeState::Stopping: return tr::jel_JellyV2Stopping(tr::now);
-	case RuntimeState::Failed: return tr::jel_JellyV2Failed(tr::now);
+	case RuntimeState::Stopping: return tr::jel_JellyStopping(tr::now);
+	case RuntimeState::Failed: return tr::jel_JellyFailed(tr::now);
 	case RuntimeState::Stopped: return tr::jel_JellyDisabled(tr::now);
 	}
 	Unexpected("Invalid plugin runtime state");
@@ -162,14 +162,14 @@ QString Status(const PluginInfo &info) {
 void ShowMode(not_null<Window::SessionController*> controller, const QString &id = {}, const QString &digest = {}) {
 	const auto service = QPointer<Service>(&controller->session().plugins());
 	controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> box) {
-		box->setTitle(id.isEmpty() ? tr::jel_JellyV2GlobalMode() : tr::jel_JellyV2PluginMode());
+		box->setTitle(id.isEmpty() ? tr::jel_JellyGlobalMode() : tr::jel_JellyPluginMode());
 		box->setWidth(st::boxWideWidth);
-		Label(box, id.isEmpty() ? tr::jel_JellyV2GlobalNotice(tr::now) : tr::jel_JellyV2ModeNotice(tr::now));
+		Label(box, id.isEmpty() ? tr::jel_JellyGlobalNotice(tr::now) : tr::jel_JellyModeNotice(tr::now));
 		const auto guardedBox = QPointer<Ui::GenericBox>(box.get());
 		if (service) {
 			auto current = service->globalMode();
 			for (const auto &info : service->plugins()) if (info.package.id == id) current = info.mode;
-			Label(box, tr::jel_JellyV2Effective(tr::now) + ModeName(EffectiveMode(current, *service)));
+			Label(box, tr::jel_JellyEffective(tr::now) + ModeName(EffectiveMode(current, *service)));
 		}
 		for (const auto mode : { AccessMode::Inherit, AccessMode::Ask, AccessMode::Remember, AccessMode::Full }) {
 			if (id.isEmpty() && mode == AccessMode::Inherit) continue;
@@ -184,14 +184,14 @@ void ShowMode(not_null<Window::SessionController*> controller, const QString &id
 				};
 				if (EffectiveMode(mode, *service) != AccessMode::Full) { apply(); return; }
 				controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> confirm) {
-					confirm->setTitle(tr::jel_JellyV2ModeFull());
+					confirm->setTitle(tr::jel_JellyModeFull());
 					confirm->setWidth(st::boxWideWidth);
-					Label(confirm, tr::jel_JellyV2FullNotice(tr::now));
+					Label(confirm, tr::jel_JellyFullNotice(tr::now));
 					if (id.isEmpty() && service) {
 						auto count = 0;
 						for (const auto &info : service->plugins()) if (info.mode == AccessMode::Inherit) ++count;
-						Label(confirm, tr::jel_JellyV2Affected(tr::now) + QString::number(count));
-						Label(confirm, tr::jel_JellyV2FuturePlugins(tr::now), true);
+						Label(confirm, tr::jel_JellyAffected(tr::now) + QString::number(count));
+						Label(confirm, tr::jel_JellyFuturePlugins(tr::now), true);
 					}
 					confirm->addButton(tr::lng_box_ok(), [=] { apply(); confirm->closeBox(); });
 					confirm->addButton(tr::lng_cancel(), [=] { confirm->closeBox(); });
@@ -206,22 +206,22 @@ void ShowAction(not_null<Window::SessionController*> controller, PendingAction p
 	const auto service = QPointer<Service>(&controller->session().plugins());
 	controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> box) {
 		const auto guardedBox = QPointer<Ui::GenericBox>(box.get());
-		box->setTitle(tr::jel_JellyV2ReviewAction());
+		box->setTitle(tr::jel_JellyReviewAction());
 		box->setWidth(st::boxWideWidth);
-		Label(box, tr::jel_JellyV2RequestedBy(tr::now) + pending.pluginName, true);
+		Label(box, tr::jel_JellyRequestedBy(tr::now) + pending.pluginName, true);
 		Label(box, pending.pluginId, true);
-		Label(box, tr::jel_JellyV2Account(tr::now) + pending.account);
+		Label(box, tr::jel_JellyAccount(tr::now) + pending.account);
 		Label(box, pending.recipient);
-		Label(box, tr::jel_JellyV2ChatId(tr::now) + pending.action.params.value(u"chatId"_q).toString(), true);
+		Label(box, tr::jel_JellyChatId(tr::now) + pending.action.params.value(u"chatId"_q).toString(), true);
 		const auto sending = pending.action.method == u"telegram.sendText"_q;
 		if (sending) {
-			Label(box, tr::jel_JellyV2SendText(tr::now));
+			Label(box, tr::jel_JellySendText(tr::now));
 			Text(box, pending.action.params.value(u"text"_q).toString(), true);
-			Label(box, pending.action.params.value(u"silent"_q).toBool() ? tr::jel_JellyV2Silent(tr::now) : tr::jel_JellyV2Notify(tr::now), true);
-			Label(box, tr::jel_JellyV2NoPreview(tr::now), true);
-		} else Label(box, tr::jel_JellyV2ReadHistory(tr::now) + QString::number(pending.action.params.value(u"limit"_q).toInt()));
-		const auto remember = Check(box, tr::jel_JellyV2RememberExact(tr::now));
-		const auto broad = sending ? Check(box, tr::jel_JellyV2RememberChat(tr::now)) : nullptr;
+			Label(box, pending.action.params.value(u"silent"_q).toBool() ? tr::jel_JellySilent(tr::now) : tr::jel_JellyNotify(tr::now), true);
+			Label(box, tr::jel_JellyNoPreview(tr::now), true);
+		} else Label(box, tr::jel_JellyReadHistory(tr::now) + QString::number(pending.action.params.value(u"limit"_q).toInt()));
+		const auto remember = Check(box, tr::jel_JellyRememberExact(tr::now));
+		const auto broad = sending ? Check(box, tr::jel_JellyRememberChat(tr::now)) : nullptr;
 		if (broad) {
 			broad->setEnabled(remember->checked());
 			remember->checkedChanges() | rpl::on_next([=](bool checked) {
@@ -229,7 +229,7 @@ void ShowAction(not_null<Window::SessionController*> controller, PendingAction p
 				broad->setEnabled(checked);
 			}, broad->lifetime());
 		}
-		Label(box, tr::jel_JellyV2RememberNotice(tr::now), true);
+		Label(box, tr::jel_JellyRememberNotice(tr::now), true);
 		const auto submit = [=](bool allow) {
 			if (!service) return;
 			const auto choice = allow
@@ -239,8 +239,8 @@ void ShowAction(not_null<Window::SessionController*> controller, PendingAction p
 			if (service->approve(pending.token, choice, error)) { if (guardedBox) guardedBox->closeBox(); }
 			else controller->showToast(error);
 		};
-		box->addButton(tr::jel_JellyV2Allow(), [=] { submit(true); });
-		box->addButton(tr::jel_JellyV2Deny(), [=] { submit(false); });
+		box->addButton(tr::jel_JellyAllow(), [=] { submit(true); });
+		box->addButton(tr::jel_JellyDeny(), [=] { submit(false); });
 		service->changes() | rpl::on_next([=] {
 			if (!service) return;
 			for (const auto &current : service->pending()) if (current.token == pending.token) return;
@@ -252,7 +252,7 @@ void ShowAction(not_null<Window::SessionController*> controller, PendingAction p
 void ShowPending(not_null<Window::SessionController*> controller) {
 	const auto service = QPointer<Service>(&controller->session().plugins());
 	controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> box) {
-		box->setTitle(tr::jel_JellyV2Pending());
+		box->setTitle(tr::jel_JellyPending());
 		box->setWidth(st::boxWideWidth);
 		if (!service) return;
 		const auto tokens = box->lifetime().make_state<QStringList>();
@@ -265,11 +265,11 @@ void ShowPending(not_null<Window::SessionController*> controller) {
 			if (layout->count() && *tokens == next) return;
 			*tokens = std::move(next);
 			layout->clear();
-			if (pending.empty()) Label(box, tr::jel_JellyV2NoPending(tr::now));
+			if (pending.empty()) Label(box, tr::jel_JellyNoPending(tr::now));
 			for (const auto &action : pending) {
 				const auto method = (action.action.method == u"telegram.sendText"_q)
-					? tr::jel_JellyV2Send(tr::now)
-					: tr::jel_JellyV2Read(tr::now);
+					? tr::jel_JellySend(tr::now)
+					: tr::jel_JellyRead(tr::now);
 				Row(box, rpl::single(action.pluginName + u" · "_q + method + u"\n"_q + action.recipient), [=] {
 					if (service) ShowAction(controller, action);
 				});
@@ -284,16 +284,16 @@ void ShowPending(not_null<Window::SessionController*> controller) {
 void ShowRules(not_null<Window::SessionController*> controller, PluginInfo info) {
 	const auto service = QPointer<Service>(&controller->session().plugins());
 	controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> box) {
-		box->setTitle(tr::jel_JellyV2Rules());
+		box->setTitle(tr::jel_JellyRules());
 		box->setWidth(st::boxWideWidth);
-		if (info.rules.isEmpty()) Label(box, tr::jel_JellyV2NoRules(tr::now));
+		if (info.rules.isEmpty()) Label(box, tr::jel_JellyNoRules(tr::now));
 		for (const auto &item : info.rules) {
 			const auto rule = item.toObject();
-			Label(box, (rule.value(u"allow"_q).toBool() ? tr::jel_JellyV2Allow(tr::now) : tr::jel_JellyV2Deny(tr::now)) + u" · "_q + rule.value(u"method"_q).toString());
+			Label(box, (rule.value(u"allow"_q).toBool() ? tr::jel_JellyAllow(tr::now) : tr::jel_JellyDeny(tr::now)) + u" · "_q + rule.value(u"method"_q).toString());
 			if (rule.value(u"scope"_q).toString() == u"chat-text"_q) {
-				Label(box, tr::jel_JellyV2RememberChat(tr::now));
-				Label(box, tr::jel_JellyV2ChatId(tr::now) + rule.value(u"chatId"_q).toString(), true);
-				Label(box, rule.value(u"silent"_q).toBool() ? tr::jel_JellyV2Silent(tr::now) : tr::jel_JellyV2Notify(tr::now), true);
+				Label(box, tr::jel_JellyRememberChat(tr::now));
+				Label(box, tr::jel_JellyChatId(tr::now) + rule.value(u"chatId"_q).toString(), true);
+				Label(box, rule.value(u"silent"_q).toBool() ? tr::jel_JellySilent(tr::now) : tr::jel_JellyNotify(tr::now), true);
 			} else Text(box, QString::fromUtf8(QJsonDocument(rule.value(u"params"_q).toObject()).toJson()), true, true);
 			Row(box, tr::lng_box_delete(), [=] {
 				if (!service) return;
@@ -302,7 +302,7 @@ void ShowRules(not_null<Window::SessionController*> controller, PluginInfo info)
 				else controller->showToast(error);
 			});
 		}
-		if (!info.rules.isEmpty()) Row(box, tr::jel_JellyV2ClearRules(), [=] {
+		if (!info.rules.isEmpty()) Row(box, tr::jel_JellyClearRules(), [=] {
 			if (!service) return;
 			auto error = QString();
 			if (service->clearRules(info.package.id, info.package.digest, error)) box->closeBox();
@@ -317,7 +317,7 @@ void ShowSettings(not_null<Window::SessionController*> controller, PluginInfo in
 	controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> box) {
 		box->setTitle(tr::jel_JellyConfiguration());
 		box->setWidth(st::boxWideWidth);
-		Label(box, tr::jel_JellyV2SettingsNotice(tr::now));
+		Label(box, tr::jel_JellySettingsNotice(tr::now));
 		const auto field = Text(box, QString::fromUtf8(QJsonDocument(info.settings).toJson()), false, true);
 		box->addButton(tr::lng_settings_save(), [=] {
 			if (!service) return;
@@ -326,7 +326,7 @@ void ShowSettings(not_null<Window::SessionController*> controller, PluginInfo in
 			if (!document.isObject()) {
 				field->showError();
 				controller->showToast((parse.error == QJsonParseError::NoError)
-					? tr::jel_JellyV2InvalidSettings(tr::now)
+					? tr::jel_JellyInvalidSettings(tr::now)
 					: parse.errorString());
 				return;
 			}
@@ -344,7 +344,7 @@ void ShowRemove(not_null<Window::SessionController*> controller, PluginInfo info
 		box->setTitle(tr::jel_JellyRemove());
 		box->setWidth(st::boxWideWidth);
 		Heading(box, info);
-		const auto removeData = Check(box, tr::jel_JellyV2RemoveData(tr::now), true);
+		const auto removeData = Check(box, tr::jel_JellyRemoveData(tr::now), true);
 		box->addButton(tr::jel_JellyRemove(), [=] {
 			if (!service) return;
 			auto error = QString();
@@ -370,10 +370,10 @@ void TogglePlugin(not_null<Window::SessionController*> controller, const PluginI
 		return;
 	}
 	controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> box) {
-		box->setTitle(tr::jel_JellyV2ModeFull());
+		box->setTitle(tr::jel_JellyModeFull());
 		box->setWidth(st::boxWideWidth);
 		Heading(box, info);
-		Label(box, tr::jel_JellyV2FullNotice(tr::now));
+		Label(box, tr::jel_JellyFullNotice(tr::now));
 		box->addButton(tr::jel_JellyEnable(), [=] {
 			box->closeBox();
 			apply();
@@ -397,7 +397,7 @@ void SetupPluginMenu(
 			if (info.package.id != id) continue;
 			*menu = base::make_unique_q<Ui::PopupMenu>(button, st::popupMenuWithIcons);
 			(*menu)->addAction(
-				info.enabled ? tr::jel_JellyV2Disable(tr::now) : tr::jel_JellyEnable(tr::now),
+				info.enabled ? tr::jel_JellyDisable(tr::now) : tr::jel_JellyEnable(tr::now),
 				[=] {
 					if (service) TogglePlugin(controller, info);
 				},
@@ -437,15 +437,15 @@ void ShowDetails(not_null<Window::SessionController*> controller, PluginInfo inf
 				*current = item;
 				auto text = Status(item);
 				if (!item.status.isEmpty()) text += '\n' + item.status;
-				text += '\n' + tr::jel_JellyV2Effective(tr::now)
+				text += '\n' + tr::jel_JellyEffective(tr::now)
 					+ ModeName(EffectiveMode(item.mode, *service));
 				if (item.nextRun) {
-					text += '\n' + tr::jel_JellyV2NextRun(tr::now)
+					text += '\n' + tr::jel_JellyNextRun(tr::now)
 						+ QDateTime::fromMSecsSinceEpoch(item.nextRun).toString(u"dd.MM HH:mm:ss"_q);
 				}
 				*status = std::move(text);
-				*toggle = item.enabled ? tr::jel_JellyV2Disable(tr::now) : tr::jel_JellyEnable(tr::now);
-				*access = tr::jel_JellyV2PluginMode(tr::now) + u": "_q + ModeName(item.mode);
+				*toggle = item.enabled ? tr::jel_JellyDisable(tr::now) : tr::jel_JellyEnable(tr::now);
+				*access = tr::jel_JellyPluginMode(tr::now) + u": "_q + ModeName(item.mode);
 				return;
 			}
 			if (guardedBox) guardedBox->closeBox();
@@ -458,11 +458,11 @@ void ShowDetails(not_null<Window::SessionController*> controller, PluginInfo inf
 			if (service) TogglePlugin(controller, *current);
 		});
 		Row(box, access->value(), [=] { ShowMode(controller, info.package.id, info.package.digest); });
-		Row(box, tr::jel_JellyV2Rules(), [=] { ShowRules(controller, *current); });
+		Row(box, tr::jel_JellyRules(), [=] { ShowRules(controller, *current); });
 		Row(box, tr::jel_JellyConfiguration(), [=] { ShowSettings(controller, *current); });
 		Label(box, info.package.description, true);
 		ShowCapabilities(box, info.package);
-		Label(box, tr::jel_JellyV2AppOpen(tr::now), true);
+		Label(box, tr::jel_JellyAppOpen(tr::now), true);
 		Row(box, tr::jel_JellyViewCode(), [=] { ShowCode(controller, info.package); });
 		Row(box, tr::jel_JellyLog(), [=] {
 			controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> logBox) {
@@ -472,12 +472,12 @@ void ShowDetails(not_null<Window::SessionController*> controller, PluginInfo inf
 				logBox->addButton(tr::lng_close(), [=] { logBox->closeBox(); });
 			}));
 		});
-		if (info.canRollback) Row(box, tr::jel_JellyV2Rollback(), [=] {
+		if (info.canRollback) Row(box, tr::jel_JellyRollback(), [=] {
 			controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> confirm) {
-				confirm->setTitle(tr::jel_JellyV2Rollback());
+				confirm->setTitle(tr::jel_JellyRollback());
 				confirm->setWidth(st::boxWideWidth);
-				Label(confirm, tr::jel_JellyV2RollbackNotice(tr::now));
-				confirm->addButton(tr::jel_JellyV2Rollback(), [=] {
+				Label(confirm, tr::jel_JellyRollbackNotice(tr::now));
+				confirm->addButton(tr::jel_JellyRollback(), [=] {
 					if (!service) return;
 					auto error = QString();
 					if (service->rollback(info.package.id, info.package.digest, error)) { confirm->closeBox(); if (guardedBox) guardedBox->closeBox(); }
@@ -502,7 +502,7 @@ const auto kMeta = BuildHelper({
 	if (!controller) return;
 	const auto service = QPointer<Service>(&controller->session().plugins());
 	builder.addSkip();
-	builder.addButton({ .id = u"jelly/v2/install"_q, .title = tr::jel_JellyInstall(), .icon = { &st::menuIconFile }, .onClick = [=] {
+	builder.addButton({ .id = u"jelly/install"_q, .title = tr::jel_JellyInstall(), .icon = { &st::menuIconFile }, .onClick = [=] {
 		const auto path = QFileDialog::getOpenFileName(nullptr, tr::jel_JellyInstall(tr::now), {}, u"JellyPlugins (*.jelly)"_q);
 		if (path.isEmpty() || !service) return;
 		auto file = QFile(path);
@@ -516,7 +516,7 @@ const auto kMeta = BuildHelper({
 		for (const auto &current : service->plugins()) {
 			if (current.package.id != package.id) continue;
 			if (current.package.digest == package.digest) {
-				controller->showToast(tr::jel_JellyV2SamePackage(tr::now));
+				controller->showToast(tr::jel_JellySamePackage(tr::now));
 				return;
 			}
 			previousDigest = current.package.digest;
@@ -526,21 +526,21 @@ const auto kMeta = BuildHelper({
 		controller->show(Box<Ui::GenericBox>([=](not_null<Ui::GenericBox*> box) {
 			if (!service) return;
 			const auto replacing = !previousDigest.isEmpty();
-			box->setTitle(replacing ? tr::jel_JellyV2Replace() : tr::jel_JellyInstall());
+			box->setTitle(replacing ? tr::jel_JellyReplace() : tr::jel_JellyInstall());
 			box->setWidth(st::boxWideWidth);
 			auto info = PluginInfo();
 			info.package = package;
 			Heading(box, info);
-			if (replacing) Label(box, tr::jel_JellyV2Installed(tr::now) + previousName);
-			Label(box, tr::jel_JellyV2Effective(tr::now) + ModeName(service->globalMode()));
+			if (replacing) Label(box, tr::jel_JellyInstalled(tr::now) + previousName);
+			Label(box, tr::jel_JellyEffective(tr::now) + ModeName(service->globalMode()));
 			if (service->globalMode() == AccessMode::Full) {
-				Label(box, tr::jel_JellyV2InheritedFull(tr::now));
+				Label(box, tr::jel_JellyInheritedFull(tr::now));
 			}
 			ShowCapabilities(box, package);
 			Row(box, tr::jel_JellyViewCode(), [=] { ShowCode(controller, package); });
 			Label(box, package.description);
 			Label(box, tr::jel_JellyInstallNotice(tr::now), true);
-			box->addButton(replacing ? tr::jel_JellyV2Replace() : tr::jel_JellyInstall(), [=] {
+			box->addButton(replacing ? tr::jel_JellyReplace() : tr::jel_JellyInstall(), [=] {
 				if (!service) return;
 				auto error = QString();
 				if (service->install(data, previousDigest, error)) box->closeBox();
@@ -549,12 +549,12 @@ const auto kMeta = BuildHelper({
 			box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
 		}));
 	} });
-	builder.addButton({ .id = u"jelly/v2/mode"_q, .title = tr::jel_JellyV2GlobalMode(), .icon = { &st::menuIconPermissions },
+	builder.addButton({ .id = u"jelly/mode"_q, .title = tr::jel_JellyGlobalMode(), .icon = { &st::menuIconPermissions },
 		.label = rpl::single(ModeName(service->globalMode())), .onClick = [=] { ShowMode(controller); } });
-	builder.addButton({ .id = u"jelly/v2/pending"_q, .title = tr::jel_JellyV2Pending(), .icon = { &st::menuIconInfo },
+	builder.addButton({ .id = u"jelly/pending"_q, .title = tr::jel_JellyPending(), .icon = { &st::menuIconInfo },
 		.label = rpl::single(QString::number(service->pending().size())), .onClick = [=] { ShowPending(controller); } });
-	builder.addButton({ .id = u"jelly/v2/stop"_q, .title = tr::jel_JellyStopAll(), .icon = { &st::menuIconCancel }, .onClick = [=] { if (service) service->stopAll(); } });
-	builder.addButton({ .id = u"jelly/v2/docs"_q, .title = tr::jel_JellyDocumentation(), .icon = { &st::menuIconInfo }, .onClick = [] {
+	builder.addButton({ .id = u"jelly/stop"_q, .title = tr::jel_JellyStopAll(), .icon = { &st::menuIconCancel }, .onClick = [=] { if (service) service->stopAll(); } });
+	builder.addButton({ .id = u"jelly/docs"_q, .title = tr::jel_JellyDocumentation(), .icon = { &st::menuIconInfo }, .onClick = [] {
 		QDesktopServices::openUrl(QUrl(u"https://jellygram.gitbook.io/jelly-plugins/"_q));
 	} });
 	builder.addSkip();
@@ -565,7 +565,7 @@ const auto kMeta = BuildHelper({
 	});
 	const auto plugins = service->plugins();
 	for (const auto &info : plugins) {
-		const auto button = builder.addButton({ .id = u"jelly/v2/plugin/"_q + info.package.id,
+		const auto button = builder.addButton({ .id = u"jelly/plugin/"_q + info.package.id,
 			.title = rpl::single(info.package.name), .icon = { &st::menuIconBot },
 			.label = rpl::single(Status(info) + u" · "_q + ModeName(EffectiveMode(info.mode, *service))),
 			.onClick = [=] { ShowDetails(controller, info); } });

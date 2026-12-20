@@ -15,10 +15,11 @@
 #include "jel/ui/settings/settings_jel_utils.h"
 #include "jel/ui/settings/filters/edit_filter.h"
 #include "jel/ui/settings/filters/per_dialog_filter.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
 #include "boxes/connection_box.h"
 #include "data/data_channel.h"
 #include "info/info_wrap_widget.h"
+#include "main/main_session.h"
 #include "settings/settings_common.h"
 #include "storage/localstorage.h"
 #include "styles/style_boxes.h"
@@ -43,8 +44,8 @@ rpl::producer<QString> JelFiltersList::title() {
 		return tr::jel_RegexFiltersShared();
 	}
 
-	const auto did = abs(dialogId.value());
-	const auto from = getPeerFromDialogId(did);
+	const auto did = dialogId.value();
+	const auto from = LoadedPeerFromDialogId(&_controller->session().data(), did);
 
 	// todo: shorten based on available space
 	// because it may break on custom fonts

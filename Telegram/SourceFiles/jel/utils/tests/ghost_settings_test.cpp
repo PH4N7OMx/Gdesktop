@@ -41,7 +41,8 @@ void markAsOnline(not_null<Main::Session*>) {
 
 #include "ghost_under_test.h"
 
-void JelSettings::save() {
+bool JelSettings::save() {
+	return true;
 }
 
 int main() {
@@ -69,11 +70,19 @@ int main() {
 	auto &account = JelSettings::ghost(&first);
 	account.setSendReadMessages(false);
 	account.setSendUploadProgressLocked(true);
-	const auto stored = nlohmann::json(account);
+	auto stored = nlohmann::json();
+	JelSettingsJson::Write(stored, account);
+	auto restored = GhostModeAccountSettings();
+	JelSettingsJson::Read(stored, restored);
+	assert(!restored.sendReadMessages() && restored.sendUploadProgressLocked());
+	JelSettingsJson::Read({ { "sendWithoutSound", true } }, restored);
+	assert(restored.shouldSendWithoutSound());
 	settings.beginStoryGhost(&first);
 	assert(account.isGhostModeActive() && account.sendUploadProgress());
 	assert(account.sendOfflinePacketAfterOnline() && otherReads);
-	assert(nlohmann::json(account) == stored);
+	auto during = nlohmann::json();
+	JelSettingsJson::Write(during, account);
+	assert(during == stored);
 	settings.endStoryGhost(&second);
 	assert(!account.sendReadStories());
 	settings.endStoryGhost(&first);

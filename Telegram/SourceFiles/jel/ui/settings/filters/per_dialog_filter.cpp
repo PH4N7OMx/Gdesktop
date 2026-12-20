@@ -10,7 +10,7 @@
 #include "jel/jel_settings.h"
 #include "jel/data/jel_database.h"
 #include "jel/ui/settings/filters/settings_filters_list.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/utils/peer_lookup.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "main/main_session.h"
@@ -22,10 +22,12 @@
 
 namespace Settings {
 
-PerDialogFiltersListRow::PerDialogFiltersListRow(ID dialogId)
-	: PeerListRow(PeerListRowId(dialogId))
-	  , _dialogId(dialogId)
-	  , peerId(PeerId(PeerIdHelper(abs(dialogId)))) {
+PerDialogFiltersListRow::PerDialogFiltersListRow(
+		not_null<Main::Session*> session,
+		ID dialogId)
+: PeerListRow(PeerListRowId(dialogId))
+, _session(session)
+, _dialogId(dialogId) {
 }
 
 ID PerDialogFiltersListRow::dialogId() const {
@@ -33,23 +35,23 @@ ID PerDialogFiltersListRow::dialogId() const {
 }
 
 QString PerDialogFiltersListRow::generateName() {
-	if (const auto from = getPeerFromDialogId(peerId.value & PeerId::kChatTypeMask)) {
+	if (const auto from = LoadedPeerFromDialogId(&_session->data(), _dialogId)) {
 		this->setPeer(from);
 		return PeerListRow::generateName();
 	}
-	return QString("UNKNOWN (ID: %1)").arg(QString::number(peerId.value & PeerId::kChatTypeMask));
+	return QString("UNKNOWN (ID: %1)").arg(QString::number(std::abs(_dialogId % ID(PeerId::kChatTypeMask + 1))));
 }
 
 PaintRoundImageCallback PerDialogFiltersListRow::generatePaintUserpicCallback(bool forceRound) {
-	if (const auto from = getPeerFromDialogId(peerId.value & PeerId::kChatTypeMask)) {
+	if (const auto from = LoadedPeerFromDialogId(&_session->data(), _dialogId)) {
 		this->setPeer(from);
 		return PeerListRow::generatePaintUserpicCallback(forceRound);
 	}
 
+	const auto realId = std::abs(_dialogId % ID(PeerId::kChatTypeMask + 1));
 	return [=](QPainter &p, int x, int y, int outerWidth, int size) mutable
 	{
 		using namespace Ui;
-		const auto realId = peerId.value & PeerId::kChatTypeMask;
 		auto _userpicEmpty = std::make_unique<EmptyUserpic>(
 			EmptyUserpic::UserpicColor(realId % 7),
 			QString("U")); // U - Unknown
@@ -74,7 +76,7 @@ void PerDialogFiltersListController::prepareShadowBan() {
 	const auto &shadowBanned = settings.shadowBanIds();
 
 	for (const auto id : shadowBanned) {
-		delegate()->peerListAppendRow(std::make_unique<PerDialogFiltersListRow>(id));
+		delegate()->peerListAppendRow(std::make_unique<PerDialogFiltersListRow>(_session, id));
 	}
 }
 
@@ -102,7 +104,7 @@ void PerDialogFiltersListController::prepare() {
 	}
 
 	for (const auto &[id, count] : countsByDialogIds) {
-		auto row = std::make_unique<PerDialogFiltersListRow>(id);
+		auto row = std::make_unique<PerDialogFiltersListRow>(_session, id);
 		auto status = QString();
 		if (count.filters > 0) {
 			status += tr::jel_RegexFiltersAmount(tr::now, lt_count, count.filters);
@@ -118,8 +120,6 @@ void PerDialogFiltersListController::prepare() {
 
 		delegate()->peerListAppendRow(std::move(row));
 	}
-
-	// sortByName();
 
 	delegate()->peerListRefreshRows();
 }

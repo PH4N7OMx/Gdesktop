@@ -123,7 +123,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // GummyGram includes
 #include "jel/jel_settings.h"
 #include "jel/jel_worker.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/data/message_deletion.h"
+#include "jel/features/forward/message_content.h"
+#include "jel/features/ghost/ghost_actions.h"
+#include "jel/features/local_premium/emoji.h"
 #include "jel/features/forward/jel_forward.h"
 
 
@@ -228,14 +231,28 @@ void ShowChannelsLimitBox(not_null<PeerData*> peer) {
 
 [[nodiscard]] MessageIdsList SentMessageIds(
 		const MTPUpdates &updates,
-		PeerId peerId) {
+		PeerId peerId,
+		const QVector<MTPlong> &expected = {}) {
 	auto result = MessageIdsList();
-	updates.match([&](const MTPDupdates &data) {
+	const auto collect = [&](const auto &data) {
 		for (const auto &update : data.vupdates().v) {
 			update.match([&](const MTPDupdateMessageID &id) {
-				result.push_back(FullMsgId(peerId, id.vid().v));
+				if (!expected.isEmpty() && !ranges::any_of(expected, [&](const auto &random) {
+					return random.v == id.vrandom_id().v;
+				})) {
+					return;
+				}
+				const auto full = FullMsgId(peerId, id.vid().v);
+				if (ranges::find(result, full) == end(result)) {
+					result.push_back(full);
+				}
 			}, [](const auto &) {});
 		}
+	};
+	updates.match([&](const MTPDupdates &data) {
+		collect(data);
+	}, [&](const MTPDupdatesCombined &data) {
+		collect(data);
 	}, [](const auto &) {});
 	return result;
 }
@@ -4156,19 +4173,13 @@ FullMsgId ApiWrap::forwardMessages(
 		Fn<void(const MessageIdsList&)> sentCallback) {
 	Expects(!draft.items.empty());
 
-	const auto fullJelForward = JelForward::isFullJelForwardNeeded(draft.items.front());
-	if (fullJelForward) {
-		crl::async([=] {
-			JelForward::forwardMessages(_session, action, false, draft);
-		});
-		return {};
-	}
-
-	const auto jelIntelligentForwardNeeded = JelForward::isJelForwardNeeded(draft.items);
-	if (jelIntelligentForwardNeeded) {
-		crl::async([=] {
-			JelForward::intelligentForward(_session, action, draft);
-		});
+	if (JelForward::isJelForwardNeeded(draft.items)) {
+		JelForward::forwardMessages(
+			_session,
+			action,
+			draft,
+			{},
+			std::move(successCallback));
 		return {};
 	}
 
@@ -4361,7 +4372,7 @@ FullMsgId ApiWrap::forwardMessages(
 						result);
 				}
 				if (sentCallback) {
-					sentCallback(SentMessageIds(result, peer->id));
+					sentCallback(SentMessageIds(result, peer->id, randomIds));
 				}
 				if (shared && !--shared->requestsLeft) {
 					shared->callback();
@@ -4647,7 +4658,9 @@ void ApiWrap::sendFiles(
 		Ui::PreparedList &&list,
 		SendMediaType type,
 		std::shared_ptr<SendingAlbum> album,
-		SendAction action) {
+		SendAction action,
+		Fn<void(FullMsgId)> localReady,
+		Fn<bool()> cancelled) {
 	const auto &ephemeral = _session->ephemeralMessages();
 	if (album && !ephemeral.isEphemeralBotReply(action.replyTo.messageId)) {
 		const auto peer = action.history->peer;
@@ -4655,6 +4668,11 @@ void ApiWrap::sendFiles(
 			if (ephemeral.hasEphemeralCommand(peer, file.caption.text)) {
 				LOG(("API Error: "
 					"Dropped album send with ephemeral command caption."));
+				if (localReady) {
+					for (auto i = 0; i < int(list.files.size()); ++i) {
+						localReady({});
+					}
+				}
 				return;
 			}
 		}
@@ -4666,7 +4684,9 @@ void ApiWrap::sendFiles(
 				&Ui::PreparedFile::sendAsVoice))) {
 		album = nullptr;
 	}
-	const auto to = FileLoadTaskOptions(action);
+	auto to = FileLoadTaskOptions(action);
+	to.localReady = std::move(localReady);
+	to.cancelled = std::move(cancelled);
 	const auto animationAsGif = !Data::RestrictionError(
 		action.history->peer,
 		ChatRestriction::SendGifs);
@@ -5112,9 +5132,7 @@ void ApiWrap::sendMessage(
 	}
 
 	const auto ephemeral = _session->ephemeralMessages().wouldSend(message);
-	if (!ephemeral
-		&& !canSendTexts
-		&& !JelForward::isForwarding(peer->id)) {
+	if (!ephemeral && !canSendTexts) {
 		report(false);
 		return;
 	} else if (_session->ephemeralMessages().trySend(message, report)) {
@@ -5138,8 +5156,6 @@ void ApiWrap::sendMessage(
 		_session->user()).flags;
 	TextUtilities::PrepareForSending(left, prepareFlags);
 
-	auto lastMessage = (HistoryItem*)nullptr;
-
 	auto &histories = history->owner().histories();
 	const auto messageLengthLimit = Data::PremiumLimits(
 		&history->session()
@@ -5147,6 +5163,7 @@ void ApiWrap::sendMessage(
 
 	const auto exactWebPage = !message.webPage.url.isEmpty();
 	const auto webPageDraft = message.webPage;
+	const auto pending = std::make_shared<int>(0);
 	auto isFirst = true;
 	while (TextUtilities::CutPart(sending, left, messageLengthLimit)
 		|| (isFirst && exactWebPage)) {
@@ -5275,7 +5292,7 @@ void ApiWrap::sendMessage(
 			sendFlags |= MTPmessages_SendMessage::Flag::f_allow_paid_stars;
 			mediaFlags |= MTPmessages_SendMedia::Flag::f_allow_paid_stars;
 		}
-		lastMessage = history->addNewLocalMessage({
+		history->addNewLocalMessage({
 			.id = newId.msg,
 			.flags = flags,
 			.from = NewMessageFromId(action),
@@ -5288,6 +5305,7 @@ void ApiWrap::sendMessage(
 			.effectId = action.options.effectId,
 			.suggest = HistoryMessageSuggestInfo(action.options),
 		}, sending, media);
+		++*pending;
 		const auto done = [=](
 				const MTPUpdates &result,
 				const MTP::Response &response) {
@@ -5297,7 +5315,7 @@ void ApiWrap::sendMessage(
 					draftMonoforumPeerId,
 					Api::UnixtimeFromMsgId(response.outerMsgId));
 			}
-			if (isLast) {
+			if (!--*pending) {
 				report(true);
 			}
 		};
@@ -5305,7 +5323,9 @@ void ApiWrap::sendMessage(
 				const MTP::Error &error,
 				const MTP::Response &response) {
 			if (error.type() == u"MESSAGE_EMPTY"_q) {
-				lastMessage->destroy();
+				if (const auto item = _session->data().message(newId)) {
+					item->destroy();
+				}
 			} else {
 				sendMessageFail(error, peer, randomId, newId);
 				if (!commandOnly && !action.options.scheduled
@@ -5411,6 +5431,9 @@ void ApiWrap::sendMessage(
 		isFirst = false;
 	}
 
+	if (isFirst) {
+		report(false);
+	}
 	finishForwarding(action, !commandOnly);
 }
 

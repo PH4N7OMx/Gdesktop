@@ -8,510 +8,459 @@
 
 #include "apiwrap.h"
 #include "lang_auto.h"
+#include "jel/data/article_archive.h"
+#include "jel/features/forward/forward_plan.h"
 #include "jel/features/forward/jel_forward_rich.h"
+#include "history/view/controls/history_view_forward_panel.h"
 #include "jel/features/forward/jel_sync.h"
-#include "jel/utils/telegram_helpers.h"
-#include "base/random.h"
-#include "base/unixtime.h"
-#include "core/application.h"
+#include "jel/features/forward/message_content.h"
+#include "jel/utils/media_details.h"
+#include "base/algorithm.h"
+#include "crl/crl_async.h"
+#include "crl/crl_on_main.h"
 #include "data/data_changes.h"
+#include "data/data_chat_participant_status.h"
 #include "data/data_document.h"
+#include "data/data_file_origin.h"
+#include "data/data_media_types.h"
 #include "data/data_peer.h"
 #include "data/data_photo.h"
 #include "data/data_session.h"
 #include "history/history_item.h"
+#include "history/history_item_helpers.h"
+#include "iv/iv_rich_page.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_account.h"
 #include "storage/storage_media_prepare.h"
 #include "styles/style_boxes.h"
 #include "ui/chat/attach/attach_prepare.h"
-#include "ui/text/text_utilities.h"
+#include "window/window_session_controller.h"
+
+#include <QtCore/QFile>
+#include <algorithm>
+#include <atomic>
+#include <vector>
 
 namespace JelForward {
+namespace {
 
-std::unordered_map<PeerId, std::shared_ptr<ForwardState>> forwardStates;
+struct ForwardItem {
+	FullMsgId id;
+	MessageGroupId groupId;
+	DocumentData *document = nullptr;
+	PhotoData *photo = nullptr;
+	TextWithTags text;
+	std::shared_ptr<const Iv::RichPage> rich;
+	QString name;
+	qint64 size = 0;
+	int64 duration = 0;
+	bool sticker = false;
+	bool voice = false;
+	bool round = false;
+	bool video = false;
+	bool spoiler = false;
+	bool invert = false;
+};
 
-bool isForwarding(const PeerId &id) {
-	const auto fwState = forwardStates.find(id);
-	if (id.value && fwState != forwardStates.end()) {
-		const auto &state = *fwState->second;
+struct Chunk {
+	MessageIdsList ids;
+	std::vector<ForwardItem> copies;
+};
 
-		return state.state != ForwardState::State::Finished
-			&& state.currentChunk < state.totalChunks
-			&& !state.stopRequested
-			&& ((state.totalChunks && state.totalMessages) || state.state == ForwardState::State::Downloading);
+struct ForwardState {
+	std::atomic<bool> stopped = false;
+	std::atomic<bool> downloading = false;
+	std::atomic<int> sent = 0;
+	std::atomic<int> chunk = 1;
+	int total = 0;
+	int chunks = 0;
+	FnMut<void()> success;
+};
+
+using State = std::shared_ptr<ForwardState>;
+Jobs<const Main::Session*, PeerId, State> States;
+
+State Current(const Main::Session &session, PeerId id) {
+	return States.current(&session, id);
+}
+
+void Refresh(const Main::Session &session, PeerId id) {
+	session.changes().peerUpdated(
+		session.data().peer(id),
+		Data::PeerUpdate::Flag::Rights);
+}
+
+void Finish(const Main::Session &session, PeerId id, const State &state) {
+	if (States.finish(&session, id, state)) {
+		Refresh(session, id);
 	}
-	return false;
+}
+
+bool NeedsCopy(not_null<HistoryItem*> item) {
+	return isFullJelForwardNeeded(item) || isJelForwardNeeded(item);
+}
+
+std::vector<Chunk> Prepare(
+		const Data::ResolvedForwardDraft &draft,
+		Data::ForwardOptions options,
+		bool repeatRich) {
+	auto chunks = std::vector<Chunk>();
+	const auto plan = Plan(draft.items, [](const auto &item) {
+		return item->groupId();
+	}, [&](const auto &item) {
+		return repeatRich || NeedsCopy(item);
+	});
+	for (const auto &range : plan) {
+		chunks.emplace_back();
+		for (auto i = range.from; i < range.till; ++i) {
+			const auto item = draft.items[i];
+			if (!range.copy) {
+				chunks.back().ids.push_back(item->fullId());
+				continue;
+			}
+			const auto media = mediaDownloadable(item->media())
+				? item->media()
+				: nullptr;
+			const auto document = media ? media->document() : nullptr;
+			const auto photo = media ? media->photo() : nullptr;
+			const auto skipCaption = options == Data::ForwardOptions::NoNamesAndCaptions;
+			chunks.back().copies.push_back({
+				.id = item->fullId(),
+				.groupId = item->groupId(),
+				.document = document,
+				.photo = photo,
+				.text = CaptionForCopy(extractText(item), document || photo, skipCaption),
+				.rich = JelMapper::BestArticle(item->fullRichPage(), item->richPage()),
+				.name = document ? JelSync::documentFileName(document) : QString(),
+				.size = document ? document->size : 0,
+				.duration = document && (document->isVoiceMessage() || document->isVideoMessage())
+					? document->duration() : 0,
+				.sticker = document && document->sticker(),
+				.voice = document && document->isVoiceMessage(),
+				.round = document && document->isVideoMessage(),
+				.video = document && (document->isVideoFile() || document->isGifv()),
+				.spoiler = media && media->hasSpoiler(),
+				.invert = item->invertMedia(),
+			});
+		}
+	}
+	return chunks;
+}
+
+int SendMedia(
+		not_null<Main::Session*> session,
+		Ui::PreparedList &&list,
+		const ForwardItem &primary,
+		bool photos,
+		bool slowmode,
+		Api::MessageToSend &&message,
+		const Fn<bool()> &cancelled) {
+	if (primary.voice || primary.round) {
+		auto file = QFile(list.files.front().path);
+		if (file.open(QIODevice::ReadOnly)) {
+			const auto data = file.readAll();
+			if (!data.isEmpty() && data.size() == primary.size) {
+				return JelSync::sendVoiceSync(
+					session,
+					data,
+					primary.duration,
+					primary.round,
+					std::move(message),
+					cancelled);
+			}
+		}
+		if (cancelled()) {
+			return 0;
+		}
+	}
+	auto way = Ui::SendFilesWay();
+	way.setGroupFiles(true);
+	way.setSendImagesAsPhotos(photos);
+	auto groups = Ui::DivideByGroups(
+		std::move(list),
+		way,
+		slowmode);
+	const auto type = (photos || primary.video)
+		? SendMediaType::Photo
+		: SendMediaType::File;
+	auto sent = 0;
+	for (auto &group : groups) {
+		if (cancelled()) {
+			break;
+		}
+		const auto expected = int(group.list.files.size());
+		const auto confirmed = JelSync::sendDocumentSync(
+			session,
+			group,
+			type,
+			message.action,
+			cancelled);
+		sent += confirmed;
+		if (confirmed != expected) {
+			break;
+		}
+	}
+	return sent;
+}
+
+int SendCopy(
+		not_null<Main::Session*> session,
+		const Api::SendAction &action,
+		const std::vector<ForwardItem> &items,
+		int &index,
+		bool slowmode,
+		int sideLimit,
+		int previewWidth,
+		const Fn<bool()> &cancelled,
+		const Fn<void(bool)> &progress) {
+	const auto &item = items[index];
+	if (item.rich) {
+		progress(true);
+		const auto sent = forwardRichMessage(session, item.id, action, cancelled, item.rich);
+		progress(false);
+		if (sent) {
+			return 1;
+		} else if (cancelled() || !item.rich->part) {
+			return 0;
+		}
+	}
+	auto message = Api::MessageToSend(action);
+	message.action.options.invertCaption = item.invert;
+	message.action.options.suggest = {};
+	message.action.options.effectId = 0;
+	message.action.replaceMediaOf = 0;
+	message.textWithTags = item.text;
+	if (item.sticker) {
+		return JelSync::sendStickerSync(session, std::move(message), item.document, cancelled);
+	}
+	if (!item.document && !item.photo) {
+		return item.text.empty()
+			? 1
+			: JelSync::sendMessageSync(session, std::move(message), cancelled);
+	}
+	progress(true);
+	auto list = Ui::PreparedList();
+	auto photos = false;
+	const auto first = index;
+	const auto album = item.groupId.value != 0;
+	const ForwardItem *primary = &item;
+	for (auto i = first; i < int(items.size()); ++i) {
+		const auto &part = items[i];
+		if (i > first && (!album || part.groupId != item.groupId)) {
+			break;
+		}
+		index = i;
+		if (cancelled()) {
+			return 0;
+		}
+		const auto path = part.document
+			? JelSync::loadDocumentSync(session, part.document, part.id, cancelled)
+			: QString();
+		auto file = Ui::PreparedFile(path);
+		if (part.photo) {
+			file.content = JelSync::loadPhotoSync(session, part.photo, part.id, cancelled);
+		}
+		if (cancelled()) {
+			return 0;
+		}
+		if (file.content.isEmpty() && path.isEmpty()) {
+			continue;
+		}
+		if (list.files.empty()) {
+			primary = &part;
+		}
+		file.displayName = part.name;
+		file.caption = part.text;
+		file.spoiler = part.spoiler;
+		Storage::PrepareDetails(file, previewWidth, sideLimit);
+		photos = photos || part.photo;
+		list.files.emplace_back(std::move(file));
+	}
+	progress(false);
+	if (cancelled()) {
+		return 0;
+	}
+	if (list.files.empty()) {
+		return item.text.empty()
+			? 1
+			: JelSync::sendMessageSync(session, std::move(message), cancelled);
+	}
+	if (primary != &item) {
+		message.textWithTags = primary->text;
+		message.action.options.invertCaption = primary->invert;
+	}
+	return SendMedia(session, std::move(list), *primary, photos, slowmode, std::move(message), cancelled);
+}
+
+} // namespace
+
+bool isForwarding(const Main::Session &session, PeerId id) {
+	return Current(session, id) != nullptr;
 }
 
 void cancelForward(const PeerId &id, const Main::Session &session) {
-	const auto fwState = forwardStates.find(id);
-	if (fwState != forwardStates.end()) {
-		fwState->second->stopRequested = true;
-		fwState->second->updateBottomBar(session, &id, ForwardState::State::Finished);
+	if (const auto state = Current(session, id)) {
+		state->stopped = true;
+		state->success = nullptr;
+		Finish(session, id, state);
 	}
 }
 
-std::pair<QString, QString> stateName(const PeerId &id) {
-	const auto fwState = forwardStates.find(id);
-
-
-	if (fwState == forwardStates.end()) {
-		return std::make_pair(QString(), QString());
+std::pair<QString, QString> stateName(const Main::Session &session, PeerId id) {
+	const auto state = Current(session, id);
+	if (!state) {
+		return {};
 	}
-
-	const auto state = fwState->second;
-
-	QString messagesString = tr::jel_JelForwardStatusSentCount(tr::now,
-															   lt_count1,
-															   QString::number(state->sentMessages),
-															   lt_count2,
-															   QString::number(state->totalMessages)
-
-	);
-
-	QString chunkString = tr::jel_JelForwardStatusChunkCount(tr::now,
-															 lt_count1,
-															 QString::number(state->currentChunk + 1),
-															 lt_count2,
-															 QString::number(state->totalChunks)
-	);
-
-	const auto partString = state->totalChunks <= 1 ? messagesString : (messagesString + " • " + chunkString);
-
-	QString status;
-
-	if (state->state == ForwardState::State::Preparing) {
-		status = tr::jel_JelForwardStatusPreparing(tr::now);
-	} else if (state->state == ForwardState::State::Downloading) {
-		return std::make_pair(tr::jel_JelForwardStatusLoadingMedia(tr::now), "");
-	} else if (state->state == ForwardState::State::Sending) {
-		status = tr::jel_JelForwardStatusForwarding(tr::now);
-	} else {
-		// ForwardState::State::Finished
-		status = tr::jel_JelForwardStatusFinished(tr::now);
+	if (state->downloading) {
+		return { tr::jel_JelForwardStatusLoadingMedia(tr::now), QString() };
 	}
-
-
-	return std::make_pair(status, partString);
+	auto text = tr::jel_JelForwardStatusSentCount(
+		tr::now,
+		lt_count1,
+		QString::number(state->sent.load()),
+		lt_count2,
+		QString::number(state->total));
+	if (state->chunks > 1) {
+		text += u" \u2022 "_q + tr::jel_JelForwardStatusChunkCount(
+			tr::now,
+			lt_count1,
+			QString::number(state->chunk.load()),
+			lt_count2,
+			QString::number(state->chunks));
+	}
+	return { tr::jel_JelForwardStatusForwarding(tr::now), text };
 }
 
-void ForwardState::updateBottomBar(const Main::Session &session, const PeerId *peer, const State &st) {
-	state = st;
-	auto peerCopy = *peer;
-	crl::on_main([&, peerCopy]
-	{
-		session.changes().peerUpdated(session.data().peer(peerCopy), Data::PeerUpdate::Flag::Rights);
-	});
-}
-
-static Ui::PreparedList prepareMedia(not_null<Main::Session*> session,
-									 const std::vector<not_null<HistoryItem*>> &items,
-									 int &i,
-									 std::vector<not_null<Data::Media*>> &groupMedia,
-									 const JelSync::DocumentPaths &documentPaths) {
-	auto list = Ui::PreparedList();
-	const auto append = [&](not_null<Data::Media*> media)
-	{
-		auto path = QString();
-		const auto document = media->document();
-		if (document) {
-			const auto j = documentPaths.find(document);
-			if (j != documentPaths.end()) {
-				path = j->second;
-			}
-		} else if (const auto photo = media->photo()) {
-			path = JelSync::filePath(session, photo);
-		}
-		auto prepared = Ui::PreparedFile(path);
-		if (prepared.path.isEmpty()) {
-			return;
-		}
-		if (document) {
-			prepared.displayName = JelSync::documentFileName(document);
-		}
-		Storage::PrepareDetails(prepared, st::sendMediaPreviewSize, PhotoSideLimit());
-		groupMedia.emplace_back(media);
-		list.files.emplace_back(std::move(prepared));
-	};
-
-	const auto startItem = items[i];
-	const auto media = startItem->media();
-	const auto groupId = startItem->groupId();
-
-	append(media);
-
-	if (!groupId.value) {
-		return list;
-	}
-
-	for (int k = i + 1; k < items.size(); ++k) {
-		const auto nextItem = items[k];
-		if (nextItem->groupId() != groupId) {
-			break;
-		}
-		if (const auto nextMedia = nextItem->media()) {
-			append(nextMedia);
-			i = k;
-		}
-	}
-	return list;
-}
-
-void sendMedia(
-	not_null<Main::Session*> session,
-	const std::shared_ptr<Ui::PreparedBundle> &bundle,
-	not_null<Data::Media*> primaryMedia,
-	Api::MessageToSend &&message,
-	bool sendImagesAsPhotos) {
-	if (const auto document = primaryMedia->document(); document && document->sticker()) {
-		JelSync::sendStickerSync(session, std::move(message), document);
-		return;
-	}
-
-	auto mediaType = [&]
-	{
-		if (const auto document = primaryMedia->document()) {
-			if (document->isVoiceMessage()) {
-				return SendMediaType::Audio;
-			} else if (document->isVideoMessage()) {
-				return SendMediaType::Round;
-			} else if (document->isVideoFile() || document->isGifv()) {
-				// to send video as video need to pass it as 'photo'
-				// ref: `void HistoryWidget::sendingFilesConfirmed`
-				return SendMediaType::Photo;
-			}
-			return SendMediaType::File;
-		}
-		return SendMediaType::Photo;
-	}();
-
-	if (mediaType == SendMediaType::Round || mediaType == SendMediaType::Audio) {
-		const auto path = bundle->groups.front().list.files.front().path;
-
-		QFile file(path);
-		auto failed = false;
-		if (!file.open(QIODevice::ReadOnly)) {
-			LOG(("failed to open file for forward with reason: %1").arg(file.errorString()));
-			failed = true;
-		}
-		auto data = file.readAll();
-
-		if (!failed && data.size()) {
-			file.close();
-			JelSync::sendVoiceSync(session,
-								   data,
-								   primaryMedia->document()->duration(),
-								   mediaType == SendMediaType::Round,
-								   std::move(message));
-			return;
-		}
-		// at least try to send it as squared-video
-	}
-
-	// workaround for media albums consisting of video and photos
-	if (sendImagesAsPhotos) {
-		mediaType = SendMediaType::Photo;
-	}
-
-	for (auto &group : bundle->groups) {
-		JelSync::sendDocumentSync(
-			session,
-			group,
-			mediaType,
-			std::move(message.textWithTags),
-			message.action);
-	}
-}
-
-bool isJelForwardNeeded(const std::vector<not_null<HistoryItem*>> &items) {
-	const auto needJelForward = [&](const auto &item)
-	{
-		return isJelForwardNeeded(item);
-	};
-	return std::ranges::any_of(items, needJelForward);
+bool isJelForwardNeeded(const HistoryItemsList &items) {
+	return std::ranges::any_of(items, NeedsCopy);
 }
 
 bool isJelForwardNeeded(not_null<HistoryItem*> item) {
-	if (item->isDeleted() || item->isJelNoForwards() || (item->media() && item->media()->ttlSeconds())) {
-		return true;
-	}
-	return false;
+	return item->isDeleted()
+		|| (item->isAdminLogEntry() && item->richPage())
+		|| item->isJelNoForwards()
+		|| (item->media() && item->media()->ttlSeconds());
 }
 
 bool isFullJelForwardNeeded(not_null<HistoryItem*> item) {
 	return item->from()->isJelNoForwards() || item->history()->peer->isJelNoForwards();
 }
 
-struct ForwardChunk
-{
-	bool isJelForwardNeeded;
-	std::vector<not_null<HistoryItem*>> items;
-};
-
-void intelligentForward(
-	not_null<Main::Session*> session,
-	const Api::SendAction &action,
-	const Data::ResolvedForwardDraft &draft) {
-	const auto history = action.history;
-	const auto topicRootId = action.replyTo.topicRootId;
-	const auto monoforumPeerId = action.replyTo.monoforumPeerId;
-	crl::on_main([=]
-	{
-		history->setForwardDraft(topicRootId, monoforumPeerId, {});
-	});
-
-	const auto items = draft.items;
-	if (items.empty()) {
-		return;
-	}
-	const auto peer = history->peer;
-
-	auto chunks = std::vector<ForwardChunk>();
-	auto currentArray = std::vector<not_null<HistoryItem*>>();
-
-	auto currentChunk = ForwardChunk({
-		.isJelForwardNeeded = isJelForwardNeeded(items[0]),
-		.items = currentArray
-	});
-
-	for (const auto &item : items) {
-		if (isJelForwardNeeded(item) != currentChunk.isJelForwardNeeded) {
-			currentChunk.items = currentArray;
-			chunks.push_back(currentChunk);
-
-			currentArray = std::vector<not_null<HistoryItem*>>();
-
-			currentChunk = ForwardChunk({
-				.isJelForwardNeeded = isJelForwardNeeded(item),
-				.items = currentArray
-			});
-		}
-		currentArray.push_back(item);
-	}
-
-	currentChunk.items = currentArray;
-	chunks.push_back(currentChunk);
-
-	auto state = std::make_shared<ForwardState>(chunks.size());
-	forwardStates[peer->id] = state;
-
-
-	for (const auto &chunk : chunks) {
-		if (state->stopRequested) {
-			break;
-		}
-		if (chunk.isJelForwardNeeded) {
-			forwardMessages(session, action, true, Data::ResolvedForwardDraft(chunk.items));
-		} else {
-			state->totalMessages = chunk.items.size();
-			state->sentMessages = 0;
-			state->updateBottomBar(*session, &peer->id, ForwardState::State::Sending);
-
-			JelSync::forwardMessagesSync(session, chunk.items, action, draft.options);
-
-			state->sentMessages = state->totalMessages;
-
-			state->updateBottomBar(*session, &peer->id, ForwardState::State::Finished);
-		}
-		if (state->stopRequested) {
-			break;
-		}
-		state->currentChunk++;
-	}
-
-	state->updateBottomBar(*session, &peer->id, ForwardState::State::Finished);
-}
-
 void forwardMessages(
-	not_null<Main::Session*> session,
-	const Api::SendAction &action,
-	bool forwardState,
-	const Data::ResolvedForwardDraft &draft) {
-	const auto items = draft.items;
-	const auto history = action.history;
-	const auto peer = history->peer;
-
-	const auto topicRootId = action.replyTo.topicRootId;
-	const auto monoforumPeerId = action.replyTo.monoforumPeerId;
-	crl::on_main([=]
-	{
-		history->setForwardDraft(topicRootId, monoforumPeerId, {});
-	});
-
-	std::shared_ptr<ForwardState> state;
-
-	if (forwardState) {
-		state = forwardStates.at(peer->id);
-	} else {
-		state = std::make_shared<ForwardState>(1);
-	}
-
-	forwardStates[peer->id] = state;
-
-	std::unordered_map<uint64, uint64> groupIds;
-
-	std::vector<not_null<HistoryItem*>> toBeDownloaded;
-
-	for (const auto item : items) {
-		if (mediaDownloadable(item->media())) {
-			toBeDownloaded.push_back(item);
-		}
-
-		if (item->groupId()) {
-			const auto currentId = groupIds.find(item->groupId().value);
-
-			if (currentId == groupIds.end()) {
-				groupIds[item->groupId().value] = base::RandomValue<uint64>();
-			}
-		}
-	}
-	state->totalMessages = items.size();
-	auto documentPaths = JelSync::DocumentPaths();
-	if (!toBeDownloaded.empty()) {
-		state->state = ForwardState::State::Downloading;
-		state->updateBottomBar(*session, &peer->id, ForwardState::State::Downloading);
-		documentPaths = JelSync::loadDocuments(
-			session,
-			toBeDownloaded,
-			[state] { return state->stopRequested.load(); });
-	}
-	if (state->stopRequested) {
-		state->updateBottomBar(*session, &peer->id, ForwardState::State::Finished);
+		not_null<Main::Session*> session,
+		const Api::SendAction &action,
+		const Data::ResolvedForwardDraft &draft,
+		TextWithTags comment,
+		FnMut<void()> success) {
+	if (draft.items.empty() || &action.history->session() != session.get()) {
 		return;
 	}
-
-	state->sentMessages = 0;
-	state->updateBottomBar(*session, &peer->id, ForwardState::State::Sending);
-
-	for (int i = 0; i < items.size(); i++) {
-		const auto item = items[i];
-
-		if (state->stopRequested) {
-			state->updateBottomBar(*session, &peer->id, ForwardState::State::Finished);
+	for (const auto &item : draft.items) {
+		if (&item->history()->session() != session.get()) {
+			if (const auto window = session->tryResolveWindow()) {
+				window->showToast(tr::lng_forward_cant(tr::now));
+			}
 			return;
 		}
-		const auto updateProgress = gsl::finally([&] {
-			if (state->stopRequested) {
-				return;
-			}
-			state->sentMessages = i + 1;
-			state->updateBottomBar(
-				*session,
-				&peer->id,
-				ForwardState::State::Sending);
-		});
-
-		if (item->richPage()) {
-			state->updateBottomBar(*session, &peer->id, ForwardState::State::Downloading);
-
-			const auto sent = forwardRichMessage(session, item->fullId(), action, [state]
-			{
-				return state->stopRequested.load();
-			});
-
-			if (state->stopRequested) {
-				state->updateBottomBar(*session, &peer->id, ForwardState::State::Finished);
-				return;
-			}
-
-			state->updateBottomBar(*session, &peer->id, ForwardState::State::Sending);
-
-			if (sent) {
-				continue;
-			}
-		}
-
-		auto extractedText = extractText(item);
-		if (extractedText.empty() && !mediaDownloadable(item->media())) {
-			continue;
-		}
-
-		auto message = Api::MessageToSend(action);
-		message.action.options.invertCaption = item->invertMedia();
-		message.action.options.scheduled = 0;
-		message.action.options.suggest = {};
-		message.action.options.effectId = 0;
-		message.action.replaceMediaOf = 0;
-
-		if (draft.options != Data::ForwardOptions::NoNamesAndCaptions) {
-			message.textWithTags = extractedText;
-		}
-
-		if (!mediaDownloadable(item->media())) {
-			JelSync::sendMessageSync(session, std::move(message));
-		} else if (const auto media = item->media()) {
-			if (media->poll()) {
-				JelSync::sendMessageSync(session, std::move(message));
-				continue;
-			}
-
-			std::vector<not_null<Data::Media*>> groupMedia;
-			auto preparedMedia = prepareMedia(
-				session,
-				items,
-				i,
-				groupMedia,
-				documentPaths);
-
-			// remove not finished files
-			for (auto j = int(preparedMedia.files.size()); j != 0;) {
-				--j;
-				const auto &file = preparedMedia.files[j];
-
-				const auto fileInfo = QFileInfo(file.path);
-				const auto photo = groupMedia[j]->photo();
-				const auto document = groupMedia[j]->document();
-				const auto incompletePhoto = photo
-					&& (!fileInfo.isFile()
-						|| fileInfo.size()
-							< photo->imageByteSize(Data::PhotoSize::Large));
-				const auto incompleteDocument = document
-					&& (!fileInfo.isFile()
-						|| fileInfo.size() != document->size);
-				if (incompletePhoto || incompleteDocument) {
-					preparedMedia.files.erase(preparedMedia.files.begin() + j);
-					groupMedia.erase(groupMedia.begin() + j);
-				}
-			}
-
-			if (preparedMedia.files.empty()) {
-				if (!message.textWithTags.empty()) {
-					JelSync::sendMessageSync(session, std::move(message));
-				}
-				continue;
-			}
-
-			auto way = Ui::SendFilesWay();
-			way.setGroupFiles(true);
-			way.setSendImagesAsPhotos(false);
-			for (const auto &groupItem : groupMedia) {
-				if (groupItem->photo()) {
-					way.setSendImagesAsPhotos(true);
-					break;
-				}
-			}
-
-			auto groups = Ui::DivideByGroups(
-				std::move(preparedMedia),
-				way,
-				peer->slowmodeApplied());
-
-			auto bundle = Ui::PrepareFilesBundle(
-				std::move(groups),
-				way,
-				false);
-			sendMedia(
-				session,
-				bundle,
-				groupMedia.front(),
-				std::move(message),
-				way.sendImagesAsPhotos());
-		}
-		// if there are grouped messages
-		// "i" is incremented in prepareMedia
 	}
-	state->updateBottomBar(*session, &peer->id, ForwardState::State::Finished);
+	if (const auto error = GetErrorForSending(action.history->peer, {
+			.topicRootId = action.replyTo.topicRootId,
+			.forward = &draft.items,
+			.text = &comment,
+		})) {
+		if (const auto window = session->tryResolveWindow()) {
+			Data::ShowSendErrorToast(window, action.history->peer, error);
+		}
+		return;
+	}
+	const auto options = HistoryView::Controls::NormalizeForwardOptions(
+		session, draft.items, draft.options);
+	const auto repeatRich = action.replyTo.messageId
+		&& draft.items.size() == 1 && draft.items.front()->richPage();
+	auto chunks = Prepare(draft, options, repeatRich);
+	if (chunks.empty()) {
+		return;
+	}
+	const auto slowmode = action.history->peer->slowmodeApplied();
+	const auto sideLimit = PhotoSideLimit();
+	const auto previewWidth = int(st::sendMediaPreviewSize);
+	const auto id = action.history->peer->id;
+	const auto state = std::make_shared<ForwardState>();
+	state->success = std::move(success);
+	state->total = int(draft.items.size());
+	state->chunks = int(chunks.size());
+	if (States.add(session.get(), id, state)) {
+		session->lifetime().add([key = session.get()] {
+			States.stop(key, [](const State &job) {
+				job->stopped = true;
+				job->success = nullptr;
+			});
+		});
+	}
+	Refresh(*session, id);
+	const auto cancelled = [=] { return state->stopped.load(); };
+	const auto progress = [=](bool downloading) {
+		state->downloading = downloading;
+		crl::on_main([=] {
+			if (!cancelled()) {
+				Refresh(*session, id);
+			}
+		});
+	};
+	crl::async([=, chunks = std::move(chunks)] {
+		const auto finish = gsl::finally([&] {
+			crl::on_main([=] {
+				if (state->stopped.exchange(true)) {
+					return;
+				}
+				Finish(*session, id, state);
+				if (state->sent == state->total) {
+					if (state->success) {
+						state->success();
+					}
+				} else if (const auto window = session->tryResolveWindow()) {
+					window->showToast(tr::jel_JelForwardIncomplete(
+						tr::now,
+						lt_count1,
+						QString::number(state->sent.load()),
+						lt_count2,
+						QString::number(state->total)));
+				}
+			});
+		});
+		if (!comment.text.isEmpty()) {
+			auto message = Api::MessageToSend(action);
+			message.textWithTags = comment;
+			message.action.clearDraft = false;
+			if (!JelSync::sendMessageSync(session, std::move(message), cancelled)) {
+				return;
+			}
+		}
+		for (auto i = 0; i < int(chunks.size()) && !cancelled(); ++i) {
+			state->chunk = i + 1;
+			const auto &chunk = chunks[i];
+			progress(false);
+			if (!chunk.ids.empty()) {
+				const auto confirmed = JelSync::forwardMessagesSync(
+					session,
+					chunk.ids,
+					action,
+					options,
+					cancelled);
+				state->sent += confirmed;
+				if (confirmed != int(chunk.ids.size())) {
+					return;
+				}
+			}
+			for (auto j = 0; j < int(chunk.copies.size()) && !cancelled(); ++j) {
+				const auto confirmed = SendCopy(
+					session, action, chunk.copies, j, slowmode,
+					sideLimit, previewWidth, cancelled, progress);
+				state->sent += confirmed;
+				progress(false);
+			}
+		}
+	});
 }
 
 } // namespace JelForward

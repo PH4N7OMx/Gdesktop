@@ -18,7 +18,7 @@ import widget_helper_identity
 
 HELPER = pathlib.Path('Contents/Helpers/TelegramWidgetHelper')
 JELLY_HELPER = pathlib.Path('Contents/Helpers/jelly-plugin-host')
-JELLY_ENTITLEMENTS = PROJECT.parent / 'jellyplugins/v2/host/host.entitlements'
+JELLY_ENTITLEMENTS = PROJECT.parent / 'jellyplugins/host/host.entitlements'
 SERVICE = pathlib.Path('Contents/XPCServices/TelegramWidgetHelper.xpc')
 HELPER_ENTITLEMENTS = {
     HELPER: PROJECT / 'Telegram/TelegramWidgetHelperDirect.entitlements',

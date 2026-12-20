@@ -8,28 +8,30 @@
 
 #include "jel/data/entities.h"
 
-#include <functional>
-
-class SchemaVersion
-{
-public:
-	int id;
-	int version;
-};
-
 namespace JelDatabase {
 
 void initialize();
 
 void addEditedMessage(const EditedMessage &message);
-std::vector<EditedMessage> getEditedMessages(ID userId, ID dialogId, ID messageId, ID minId, ID maxId, int totalLimit);
-bool hasRevisions(ID userId, ID dialogId, ID messageId);
+[[nodiscard]] std::vector<EditedMessage> getEditedMessages(
+	JelArchiveKey key,
+	ID messageId,
+	ID minId,
+	ID maxId,
+	int totalLimit);
+[[nodiscard]] bool hasRevisions(JelArchiveKey key, ID messageId);
 
 void addDeletedMessage(const DeletedMessage &message);
-std::vector<DeletedMessage> getDeletedMessages(ID userId, ID dialogId, ID topicId, ID minId, ID maxId, int totalLimit, const std::string &searchQuery = "");
-bool hasDeletedMessages(ID userId, ID dialogId, ID topicId);
-void removeDeletedMessage(ID userId, ID dialogId, ID messageId);
-void clearDeletedMessages(ID userId, ID dialogId, ID topicId);
+[[nodiscard]] std::vector<DeletedMessage> getDeletedMessages(
+	JelArchiveKey key,
+	ID topicId,
+	ID minId,
+	ID maxId,
+	int totalLimit,
+	const std::string &searchQuery = {});
+[[nodiscard]] bool hasDeletedMessages(JelArchiveKey key, ID topicId);
+[[nodiscard]] bool removeDeletedMessage(JelArchiveKey key, ID messageId);
+[[nodiscard]] bool clearDeletedMessages(JelArchiveKey key, ID topicId);
 
 std::vector<RegexFilter> getAllRegexFilters();
 RegexFilter getById(std::vector<char> id);
@@ -39,7 +41,6 @@ std::vector<RegexFilterGlobalExclusion> getAllFiltersExclusions();
 std::vector<RegexFilter> getExcludedByDialogId(ID dialogId);
 
 int getCount();
-
 
 void addRegexFilter(const RegexFilter &filter);
 void addRegexExclusion(const RegexFilterGlobalExclusion &exclusion);
@@ -56,6 +57,4 @@ void deleteAllExclusions();
 bool hasFilters();
 bool hasPerDialogFilters();
 
-void moveCurrentDatabase();
-
-}
+} // namespace JelDatabase

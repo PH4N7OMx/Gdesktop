@@ -46,13 +46,11 @@ rpl::producer<style::palette> paletteChosen();
 void ensureChatThemesRefreshed();
 QString resolveThemeName();
 QString embeddedThemeDisplayName(Window::Theme::EmbeddedType type);
-std::shared_ptr<style::palette> getPersistedPalette();
-void setPersistedPalette(std::shared_ptr<style::palette> palette);
 SavedThemeApplyResult applySavedThemePalette(
 	std::shared_ptr<style::palette> palette,
 	Fn<void()> onApplied);
 void subscribeToCloudThemeLoad(
-	not_null<Window::SessionController*> controller,
+	rpl::lifetime &lifetime,
 	std::shared_ptr<style::palette> palette,
 	Fn<void()> onApplied);
 

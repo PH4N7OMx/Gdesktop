@@ -16,20 +16,23 @@ def main():
     telegram = jel.parents[1]
     header = (jel / "jel_settings.h").read_text(encoding="utf-8")
     source = (jel / "jel_settings.cpp").read_text(encoding="utf-8")
+    ghost = (jel / "settings/ghost.h").read_text(encoding="utf-8")
+    implementation = (jel / "settings/ghost.cpp").read_text(encoding="utf-8")
+    codec = (jel / "settings/serialization.cpp").read_text(encoding="utf-8")
     model = (
-        section(header, "enum class SendWithoutSoundOption", "struct MentionsSettings")
-        + section(header, "NLOHMANN_JSON_SERIALIZE_ENUM(SendWithoutSoundOption",
-                  "class MessageShotSettings")
+        ghost[ghost.index("enum class SendWithoutSoundOption"):]
+        + section(codec, "NLOHMANN_JSON_SERIALIZE_ENUM(SendWithoutSoundOption", "namespace {")
+        + section(codec, "struct JelSettingsJson {", "static void Write(nlohmann::json &j, const MessageShotSettings")
+        + "};\n"
         + "class JelSettings {\npublic:\n"
         + section(header, "static JelSettings &getInstance()", "\n\t[[nodiscard]] MessageShotSettings &")
         + section(header, "rpl::producer<bool> useGlobalGhostModeValue()", "\n")
         + section(header, "uint64 getOverriddenGhostUserId", "\n\n")
         + "\n" + section(header, "rpl::variable<bool> _useGlobalGhostMode", "_ghostAccounts;")
         + "_ghostAccounts;\n};\n"
-        + section(source, "GhostModeAccountSettings::GhostModeAccountSettings()",
-                  "void MessageShotSettings::setShowBackground")
-        + section(source, "JelSettings &JelSettings::getInstance()", "void JelSettings::load()")
-        + section(source, "void JelSettings::reset()", "void JelSettings::addShadowBan")
+        + implementation[implementation.index("GhostModeAccountSettings::GhostModeAccountSettings()"):]
+        + section(source, "JelSettings &JelSettings::getInstance()", "void JelSettings::validate()")
+        + codec[codec.index("bool JelSettings::reset()"):]
     )
     compiler = os.environ.get("CXX") or shutil.which("cl") or "c++"
     includes = [telegram / p for p in (

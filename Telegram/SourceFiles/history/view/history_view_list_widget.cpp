@@ -114,7 +114,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // GummyGram includes
 #include "jel/features/filters/filters_cache_controller.h"
 #include "jel/features/filters/filters_controller.h"
-#include "jel/utils/telegram_helpers.h"
+#include "jel/data/message_deletion.h"
 
 
 namespace HistoryView {

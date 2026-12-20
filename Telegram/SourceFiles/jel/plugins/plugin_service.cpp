@@ -256,7 +256,7 @@ bool Service::install(const QByteArray &data, const QString &previousDigest, QSt
 	if (!Client::ParsePackage(data, package, error)) return false;
 	const auto old = find(package.id);
 	if ((old ? old->info.package.digest : QString()) != previousDigest) {
-		error = tr::jel_JellyV2PackageChanged(tr::now);
+		error = tr::jel_JellyPackageChanged(tr::now);
 		return false;
 	}
 	if (!old && _entries.size() >= size_t(Client::Limit("installedPlugins"))) { error = u"Too many installed plugins."_q; return false; }
@@ -392,7 +392,9 @@ void Service::receive(const EntryPtr &entry, const QJsonObject &frame) {
 		const auto id = frame.value(u"eventId"_q).toInt();
 		const auto i = entry->events.find(id);
 		if (i == entry->events.end() || frame.value(u"eventId"_q).toDouble() != id) { fail(entry, u"Invalid scheduled-event reply."_q); return; }
-		entry->scheduler.complete(i->second, _clock.elapsed());
+		if (!i->second.isEmpty()) {
+			entry->scheduler.complete(i->second, _clock.elapsed());
+		}
 		entry->events.erase(i);
 	}
 	_changes.fire({});
@@ -418,7 +420,7 @@ void Service::request(const EntryPtr &entry, const QJsonObject &frame) {
 	pendingRequest.deadline = _clock.elapsed() + Client::Limit("approvalMilliseconds");
 	entry->runtime->awaitingUser(id, true);
 	if (pending().size() == 1) {
-		if (const auto controller = _session->tryResolveWindow()) controller->showToast(tr::jel_JellyV2NeedsApproval(tr::now));
+		if (const auto controller = _session->tryResolveWindow()) controller->showToast(tr::jel_JellyNeedsApproval(tr::now));
 	}
 }
 
@@ -456,11 +458,22 @@ void Service::execute(const EntryPtr &entry, int id) {
 		} else reply(entry, id, true);
 	} else if (action.method == u"schedule.cancel"_q) {
 		const auto job = params.value(u"id"_q).toString();
-		entry->scheduler.cancel(job);
+		const auto previous = entry->jobs;
 		entry->jobs.remove(job);
 		auto error = QString();
-		if (!save(entry, error)) reply(entry, id, {}, u"STATE_WRITE_FAILED"_q);
-		else reply(entry, id, true);
+		if (!save(entry, error)) {
+			entry->jobs = previous;
+			reply(entry, id, {}, u"STATE_WRITE_FAILED"_q);
+			return;
+		}
+		entry->scheduler.cancel(job);
+		entry->resumeJobs.remove(job);
+		for (auto &[eventId, scheduled] : entry->events) {
+			if (scheduled == job) {
+				scheduled.clear();
+			}
+		}
+		reply(entry, id, true);
 	} else if (action.method == u"schedule.every"_q) {
 		const auto job = params.value(u"id"_q).toString();
 		const auto seconds = params.value(u"seconds"_q).toInt();
@@ -476,7 +489,10 @@ void Service::execute(const EntryPtr &entry, int id) {
 		entry->jobs[job] = QJsonObject{ { u"seconds"_q, seconds }, { u"nextAt"_q, double(QDateTime::currentMSecsSinceEpoch() + entry->scheduler.next(job) - _clock.elapsed()) } };
 		auto error = QString();
 		if (!save(entry, error)) { entry->scheduler.cancel(job); entry->jobs.remove(job); reply(entry, id, {}, u"STATE_WRITE_FAILED"_q); }
-		else reply(entry, id, true);
+		else {
+			entry->resumeJobs.remove(job);
+			reply(entry, id, true);
+		}
 	} else if (action.method.startsWith(u"telegram."_q)) {
 		const auto now = QDateTime::currentMSecsSinceEpoch();
 		while (!_accountOperations.empty() && _accountOperations.front() <= now - 3600000) _accountOperations.pop_front();

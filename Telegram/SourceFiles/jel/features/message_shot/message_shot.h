@@ -7,6 +7,7 @@
 #pragma once
 
 #include "jel/features/message_shot/message_shot_theme_state.h"
+#include "jel/features/message_shot/render_options.h"
 #include "history/view/history_view_list_widget.h"
 #include "ui/chat/chat_style.h"
 #include "ui/rp_widget.h"
@@ -24,20 +25,6 @@ struct ShotConfig
 	HistoryView::ElementChatMode chatMode = HistoryView::ElementChatMode::Default;
 	HistoryView::Context context = HistoryView::Context::History;
 };
-
-enum RenderPart
-{
-	Date,
-	Reactions,
-	HeaderDecorations,
-};
-
-void setShotConfig(ShotConfig &config);
-void resetShotConfig();
-ShotConfig getShotConfig();
-
-bool ignoreRender(RenderPart part);
-bool isTakingShot();
 
 bool isChoosingTheme();
 bool setChoosingTheme(bool val);

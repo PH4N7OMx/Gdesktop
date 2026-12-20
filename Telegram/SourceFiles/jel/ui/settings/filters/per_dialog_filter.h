@@ -23,14 +23,14 @@ namespace Settings {
 class PerDialogFiltersListRow final : public PeerListRow
 {
 public:
-	explicit PerDialogFiltersListRow(ID dialogId);
+	PerDialogFiltersListRow(not_null<Main::Session*> session, ID dialogId);
 	[[nodiscard]] ID dialogId() const;
 	QString generateName() override;
 	PaintRoundImageCallback generatePaintUserpicCallback(bool forceRound) override;
 
 private:
-	ID _dialogId = 0;
-	PeerId peerId;
+	const not_null<Main::Session*> _session;
+	const ID _dialogId;
 };
 
 class PerDialogFiltersListController final : public PeerListController

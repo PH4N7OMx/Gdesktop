@@ -10,6 +10,8 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 include(cmake/validate_special_target.cmake)
 include(cmake/version.cmake)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Telegram/build/version")
 desktop_app_parse_version(Telegram/build/version)
 
 if (NOT DEFINED CMAKE_CONFIGURATION_TYPES)

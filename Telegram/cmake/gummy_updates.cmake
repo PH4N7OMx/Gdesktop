@@ -9,7 +9,6 @@ if (NOT GUMMYGRAM_RELEASE AND NOT GUMMYGRAM_GITHUB_UPDATES)
 endif()
 
 set(version_file "${CMAKE_CURRENT_SOURCE_DIR}/build/version")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${version_file}")
 foreach(field GummyBuild GummyRevision)
     file(STRINGS "${version_file}" line REGEX "^${field} +[1-9][0-9]*$")
     if (NOT line MATCHES "^${field} +([1-9][0-9]*)$")

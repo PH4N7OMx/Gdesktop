@@ -232,6 +232,14 @@ void TestProcess(const wchar_t *executable, bool force, bool denyTermination) {
 					descriptor) != FALSE,
 				"deny termination of test child");
 		}
+		const auto bypass = Handle(
+			OpenProcess(PROCESS_TERMINATE, FALSE, information.dwProcessId),
+			&CloseHandle);
+		if (bypass) {
+			std::cout << "SKIP: this account bypasses process permissions."
+				<< std::endl;
+			denyTermination = false;
+		}
 	}
 	if (!force) {
 		Check(SetEvent(event.get()) != FALSE, "request normal test exit");
@@ -279,6 +287,25 @@ void TestProcess(const wchar_t *executable, bool force, bool denyTermination) {
 	}
 }
 
+// WHY: elevated CI runners enable SeDebugPrivilege, which bypasses the
+// child's DACL, so drop it before simulating a denied termination.
+void DropDebugPrivilege() {
+	auto token = HANDLE();
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
+		return;
+	}
+	const auto guard = Handle(token, &CloseHandle);
+	auto privileges = TOKEN_PRIVILEGES();
+	privileges.PrivilegeCount = 1;
+	privileges.Privileges[0].Attributes = SE_PRIVILEGE_REMOVED;
+	if (LookupPrivilegeValue(
+			nullptr,
+			SE_DEBUG_NAME,
+			&privileges.Privileges[0].Luid)) {
+		AdjustTokenPrivileges(token, FALSE, &privileges, 0, nullptr, nullptr);
+	}
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t *argv[]) {
@@ -292,6 +319,7 @@ int wmain(int argc, wchar_t *argv[]) {
 		Sleep(250);
 		return 37;
 	}
+	DropDebugPrivilege();
 	TestArguments();
 	TestErrors();
 	TestReplaceSharedFile();

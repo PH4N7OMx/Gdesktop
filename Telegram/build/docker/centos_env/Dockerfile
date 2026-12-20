@@ -540,15 +540,24 @@ EOF
 
 FROM builder AS xext
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-curl -fL -o libXext-1.3.6.tar.gz https://www.x.org/releases/individual/lib/libXext-1.3.6.tar.gz
-echo "1a0ac5cd792a55d5d465ced8dbf403ed016c8e6d14380c0ea3646c4415496e3d  libXext-1.3.6.tar.gz" | sha256sum -c -
-tar -xzf libXext-1.3.6.tar.gz
+fetch() {
+	curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 --retry-connrefused -o "$archive" "$1/$archive"
+}
+archive=libXext-1.3.6.tar.gz
+if fetch https://www.x.org/releases/individual/lib; then
+	echo "1a0ac5cd792a55d5d465ced8dbf403ed016c8e6d14380c0ea3646c4415496e3d  $archive" | sha256sum -c -
+else
+	archive=libXext-1.3.6.tar.xz
+	fetch https://sources.buildroot.net/xlib_libXext || fetch https://distfiles.macports.org/xorg-libXext
+	echo "edb59fa23994e405fdc5b400afdf5820ae6160b94f35e3dc3da4457a16e89753  $archive" | sha256sum -c -
+fi
+python3 -m tarfile -e "$archive"
 cd libXext-1.3.6
 ./configure --enable-static --disable-shared
 make -j$(nproc)
 make DESTDIR=/usr/src/xext-cache install
 cd ..
-rm -rf libXext-1.3.6 libXext-1.3.6.tar.gz
+rm -rf libXext-1.3.6 libXext-1.3.6.tar.gz libXext-1.3.6.tar.xz
 EOF
 
 FROM builder AS xtst

@@ -9,6 +9,7 @@
 #include <ranges>
 #include <string>
 #include <thread>
+#include <variant>
 
 namespace {
 
@@ -196,9 +197,19 @@ struct Wire {
 	bool images = false;
 	bool attachments = false;
 	std::vector<std::string> blocks;
-	const Wire &data() const { return *this; }
+	const auto &vblocks() const { return blocks; }
 	bool vphotos() const { return images; }
 	bool vdocuments() const { return attachments; }
+};
+
+struct Input {
+	struct Html {};
+	struct Markdown {};
+	std::variant<Wire, Html, Markdown> value;
+
+	auto match(auto visitor) const {
+		return std::visit(visitor, value);
+	}
 };
 
 struct Page {
@@ -214,25 +225,31 @@ void CheckArticles() {
 	auto preview = Page{ true, { "heading" } };
 	assert(JelMapper::BestArticle(&full, &preview) == &full);
 	assert(JelMapper::BestArticle(&preview, &full) == &full);
-	auto wire = Wire{ false, false, full.blocks };
+	auto serialized = std::optional(Input{ Wire{ false, false, full.blocks } });
 	auto calls = 0;
 	const auto archive = [&](const Page &page) {
 		return JelMapper::ArchiveArticle<Wire>(page, [&](const Page &) {
 			++calls;
-			return std::optional(wire);
+			return serialized;
 		}, [](const Wire &input) { return input; });
 	};
 	assert(!archive(preview));
 	preview.original.message = Wire{ false, false, preview.blocks };
 	assert(archive(preview)->blocks == preview.blocks && calls == 0);
 	assert(archive(full)->blocks == full.blocks && calls == 1);
-	wire.images = true;
+	serialized = Input{ Wire{ true, false, full.blocks } };
 	assert(!archive(full));
-	wire.images = false;
-	wire.attachments = true;
+	serialized = Input{ Wire{ false, true, full.blocks } };
 	assert(!archive(full));
-	full.original.message = wire;
-	assert(archive(full)->attachments && calls == 3);
+	serialized = Input{ Input::Html() };
+	assert(!archive(full));
+	serialized = Input{ Input::Markdown() };
+	assert(!archive(full));
+	serialized.reset();
+	assert(!archive(full));
+	const auto before = calls;
+	full.original.message = Wire{ false, true, full.blocks };
+	assert(archive(full)->attachments && calls == before);
 }
 
 } // namespace

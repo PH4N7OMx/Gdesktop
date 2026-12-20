@@ -24,11 +24,14 @@ template <typename Message, typename Page, typename Serialize, typename Convert>
 	if (!wire) {
 		return std::nullopt;
 	}
-	const auto &data = wire->data();
-	if (data.vphotos() || data.vdocuments()) {
+	return wire->match([&](const auto &data) -> std::optional<Message> {
+		if constexpr (requires { data.vblocks(); }) {
+			if (!data.vphotos() && !data.vdocuments()) {
+				return convert(data);
+			}
+		}
 		return std::nullopt;
-	}
-	return convert(data);
+	});
 }
 
 } // namespace JelMapper
